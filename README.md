@@ -1,8 +1,43 @@
 # Slashplayed Enhanced
 
-> **Heads-up:** this copy of Slashplayed Enhanced is being developed and tuned for the **iPhone Duo**.
-> Layout defaults (button sizes, positions, and look speed) are chosen for that phone, so expect to
-> adjust them on other iPhones and iPads.
+## About this fork
+
+This repository, [squirtis1/slashplayed-enhanced](https://github.com/squirtis1/slashplayed-enhanced),
+is a fork of [rollarz/slashplayed-enhanced](https://github.com/rollarz/slashplayed-enhanced), which is
+itself a fork of [paulstraw/slashplayed](https://github.com/paulstraw/slashplayed). It keeps
+everything Enhanced adds and builds on it with the features below. It also includes the updated
+companion that installs the game on an iPad or iPhone **from a Windows PC, with no Mac needed**.
+
+> **Heads-up:** this copy is being developed and tuned for the **iPhone Duo**. Layout defaults
+> (button sizes, positions, and look speed) are chosen for that phone, so expect to adjust them on
+> other iPhones and iPads.
+
+**Installing from Windows.** Download `slashplayed-companion-windows-x86_64.zip` from this fork's
+latest [prerelease](https://github.com/squirtis1/slashplayed-enhanced/releases), unzip it, and run
+**Slashplayed Companion.exe**. It pairs your device over USB, signs you in to your Apple ID,
+signs the app, and installs it. It also downloads this fork's device kit, so you get the fork's
+build and not the upstream app. Compared with the companion that came before it:
+
+- **It has a window.** Upstream's window companion was brought over in place of the older
+  terminal-only tool. `slashplayed-cli.exe` still comes with it for scripting.
+- **Apple ID sign-in works again.** It signs in with the identity Apple's sign-in service
+  (GrandSlam) still accepts, and it has an **Anisette server** setting you can change if the
+  default server is down.
+- **It installs this fork's app.** The device kit comes from the repository that built the
+  companion, not from upstream.
+
+**Added in this fork, on top of Enhanced:**
+
+| Area | What's new |
+|---|---|
+| **Controls** | An on-screen **Scroll Wheel**: a tall pill you roll for zoom or anything else bound to the mouse wheel, with a haptic tick for each notch. Keyboard buttons: **Tab**, **ESC** (formerly Menu), **Layout**, and **Chat**. Keyboard buttons and the R (right-click) button can now shrink to 29%. **Lock Controls** stops on-screen controls from being moved by accident. |
+| **Typing and chat** | An on-screen keyboard behind the Chat key, copy and paste through the device clipboard, and chat quick picks (channels, emotes, `/hqt`, and common phrases) that wrap into rows. |
+| **Touch bars** | Up to 30 spell circles, grid snap in the layout editor, and a 48-point grid shared by every character. Interact and Target snap to the grid too. The utility bar holds up to 30 icons and has a **Vertical** switch. New sliders set icon opacity and see-through button opacity, including for Interact and Target. **Reset positions** now asks for a second tap. |
+| **Display** | A **High Frame Rate** setting (120 Hz on ProMotion iPhones), a two-line performance overlay in the top-left corner, a zoom slider under the minimap, and Look Speed up to 8×. |
+| **Addons installed for you** | Questie, OpenMap, Layer-Swap, BetterSwingTimer, Hide Quest Tracker, SpellActivationOverlay, ShieldBoard, Arcane Blast Bar, and Right Click Mage Scrolls, each on the game versions it supports. They're added to the addons that were already included (Bagnon, Auctionator, HealBot, RestedXP Guides, and OneForAll). Large addons are cached, and each one is unpacked only when it changes, so launches stay fast. |
+
+The full list is in [CHANGELOG.md](CHANGELOG.md) under **Unreleased**. Builds from this fork are
+prereleases only.
 
 **World of Warcraft on iPad, with touch controls shaped by real play.**
 
