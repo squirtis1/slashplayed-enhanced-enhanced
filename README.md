@@ -2,7 +2,7 @@
 
 ## About this fork
 
-This repository, [squirtis1/slashplayed-enhanced](https://github.com/squirtis1/slashplayed-enhanced),
+This repository, [squirtis1/slashplayed-enhanced-enhanced](https://github.com/squirtis1/slashplayed-enhanced-enhanced),
 is a fork of [rollarz/slashplayed-enhanced](https://github.com/rollarz/slashplayed-enhanced), which is
 itself a fork of [paulstraw/slashplayed](https://github.com/paulstraw/slashplayed). It keeps
 everything Enhanced adds and builds on it with the features below. It also includes the updated
@@ -13,7 +13,7 @@ companion that installs the game on an iPad or iPhone **from a Windows PC, with 
 > other iPhones and iPads.
 
 **Installing from Windows.** Download `slashplayed-companion-windows-x86_64.zip` from this fork's
-latest [prerelease](https://github.com/squirtis1/slashplayed-enhanced/releases), unzip it, and run
+latest [prerelease](https://github.com/squirtis1/slashplayed-enhanced-enhanced/releases), unzip it, and run
 **Slashplayed Companion.exe**. It pairs your device over USB, signs you in to your Apple ID,
 signs the app, and installs it. It also downloads this fork's device kit, so you get the fork's
 build and not the upstream app. Compared with the companion that came before it:
