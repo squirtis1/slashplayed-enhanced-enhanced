@@ -18,8 +18,8 @@ final class AddonDownloadTests: XCTestCase {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// `tocSuffix` names BagBrother's TOC as a flavor's (QuestieTrace ships only QuestieTrace-Forever.toc).
-    private func package(stored: Bool = false, tocSuffix: String = "") throws -> Data {
+    /// `extra` adds loose files from source/ beside the folders. `tocSuffix` names BagBrother's TOC as a flavor's (QuestieTrace ships only QuestieTrace-Forever.toc).
+    private func package(stored: Bool = false, tocSuffix: String = "", extra: [String] = []) throws -> Data {
         for name in names {
             let dir = root.appending(path: "source/\(name)")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -28,7 +28,7 @@ final class AddonDownloadTests: XCTestCase {
         }
         try Data(String(repeating: "-- test addon\n", count: 100).utf8)
             .write(to: root.appending(path: "source/Bagnon/safe.lua"))
-        try TestShell.check("/usr/bin/zip", ["-q", "-r", stored ? "-0" : "-9", root.appending(path: "test.zip").path] + names,
+        try TestShell.check("/usr/bin/zip", ["-q", "-r", stored ? "-0" : "-9", root.appending(path: "test.zip").path] + names + extra,
                             in: root.appending(path: "source"))
         return try Data(contentsOf: root.appending(path: "test.zip"))
     }
@@ -146,5 +146,100 @@ final class AddonDownloadTests: XCTestCase {
         var requests = 0
         XCTAssertFalse(install(bytes, sha: digest(bytes), requests: &requests).0)
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
+    }
+
+    // ---- links added in Settings, and the catalog's switches
+
+    private let link = "https://edge.forgecdn.net/files/1/2/Test.zip"
+
+    private func placeLink(_ saved: [String: Any], data: Data?, requests: inout Int) -> ([String: Any], String) {
+        var line: NSString?, calls = 0
+        let out = sp_addon_link_place(root.appending(path: "cache").path, root.appending(path: "game").path, saved, { _, _, problem in
+            calls += 1
+            if data == nil { problem.pointee = "offline" }
+            return data
+        }, &line)
+        requests += calls
+        return ((out as? [String: Any]) ?? [:], (line as String?) ?? "")
+    }
+
+    func testLinkFindsItsFoldersPinsAndInstalls() throws {
+        // A loose README beside the folders is skipped, not a reason to refuse the package.
+        try FileManager.default.createDirectory(at: root.appending(path: "source"), withIntermediateDirectories: true)
+        try Data("readme".utf8).write(to: root.appending(path: "source/README.md"))
+        let bytes = try package(extra: ["README.md"])
+        var requests = 0
+        let (saved, line) = placeLink(["url": link], data: bytes, requests: &requests)
+        XCTAssertEqual(saved["names"] as? [String], ["BagBrother", "Bagnon"], line)
+        XCTAssertEqual(saved["sha256"] as? String, digest(bytes))
+        XCTAssertTrue((saved["status"] as? String ?? "").hasPrefix("Installed"), line)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appending(path: "game/Interface/AddOns/Bagnon/safe.lua").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appending(path: "game/Interface/AddOns/README.md").path))
+        XCTAssertEqual(requests, 1)
+        // Pinned: a different file at the same link later isn't fetched while the cache holds the first.
+        let again = placeLink(saved, data: Data("something else".utf8), requests: &requests)
+        XCTAssertTrue((again.0["status"] as? String ?? "").hasPrefix("Installed"), again.1)
+        XCTAssertEqual(requests, 1)
+        // Removed: its folders go, saved settings stay.
+        let wtf = root.appending(path: "game/WTF/Account/Test/SavedVariables/Bagnon.lua")
+        try FileManager.default.createDirectory(at: wtf.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("Bagnon_Sets = {}".utf8).write(to: wtf)
+        var gone: NSString?
+        XCTAssertTrue(sp_addon_uninstall(root.appending(path: "cache/\(saved["file"] as! String)").path,
+                                         root.appending(path: "game").path, saved["names"] as! [String], &gone))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appending(path: "game/Interface/AddOns/Bagnon").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appending(path: "game/Interface/AddOns/BagBrother").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wtf.path))
+    }
+
+    func testLinkFailuresKeepTheLinkToRetry() throws {
+        var requests = 0
+        let offline = placeLink(["url": link], data: nil, requests: &requests)
+        XCTAssertNil(offline.0["sha256"])
+        XCTAssertTrue((offline.0["status"] as? String ?? "").contains("offline"))
+        let notAddon = placeLink(["url": link], data: Data("not a zip".utf8), requests: &requests)
+        XCTAssertNil(notAddon.0["names"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appending(path: "game").path))
+    }
+
+    func testOnlyDownloadLinksAreAccepted() {
+        var why: NSString?
+        for good in ["https://www.curseforge.com/api/v1/mods/12345/files/9546609/download",
+                     "https://edge.forgecdn.net/files/9546/609/Bagnon-12.1.9.zip",
+                     "https://mediafilez.forgecdn.net/files/9546/609/Bagnon-12.1.9.zip",
+                     "https://github.com/RestedXP/RXPGuides/releases/download/v4.11.42/RXPGuides-v4.11.42.zip",
+                     "  https://edge.forgecdn.net/files/1/2/A.zip\n"] {
+            XCTAssertNotNil(sp_addon_link_url(good, &why), good)
+        }
+        for bad in ["http://edge.forgecdn.net/files/1/2/A.zip", "https://www.curseforge.com/wow/addons/bagnon",
+                    "https://example.com/files/A.zip", "https://github.com/RestedXP/RXPGuides/archive/main.zip",
+                    "https://edge.forgecdn.net/files/1/2/A.exe", "not a link"] {
+            XCTAssertNil(sp_addon_link_url(bad, &why), bad)
+            XCTAssertNotNil(why)
+        }
+    }
+
+    func testUninstallNeverRemovesTheAppsOwnAddons() throws {
+        let own = root.appending(path: "game/Interface/AddOns/SPTouchBars")
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        var line: NSString?
+        XCTAssertTrue(sp_addon_uninstall(root.appending(path: "cache/x.zip").path, root.appending(path: "game").path,
+                                         ["SPTouchBars", "..", ""], &line))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: own.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appending(path: "game/Interface").path))
+    }
+
+    func testCatalogSwitchedOffDownloadsNothing() {
+        let catalog = sp_addon_catalog("forever")
+        XCTAssertTrue(catalog.contains("Bagnon") && catalog.contains("Questie"))
+        XCTAssertFalse(sp_addon_catalog("retail").contains("Questie"), "Questie ships no Retail TOC")
+        let lines = sp_default_addons_place(root.appending(path: "cache").path, root.appending(path: "game").path, "forever",
+                                            Set(catalog), [], { _, _, _ in XCTFail("nothing downloads"); return nil })
+        XCTAssertTrue(lines.contains("Bagnon off"), lines)
+        // A link's folders skip the catalog's package of the same addon, switched on or not.
+        let skipped = sp_default_addons_place(root.appending(path: "cache").path, root.appending(path: "game").path, "forever",
+                                              Set(catalog.filter { $0 != "Bagnon" }), ["Bagnon"],
+                                              { _, _, _ in XCTFail("nothing downloads"); return nil })
+        XCTAssertTrue(skipped.contains("Bagnon skipped, a link installs it"), skipped)
     }
 }

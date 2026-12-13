@@ -9,7 +9,7 @@
 // is read mapped, and each entry is inflated, checked, and dropped on its own (the old installer held
 // every unpacked file at once, which a 589 MB package can't afford on a phone).
 static const NSUInteger sp_zip_max = 512 * 1024 * 1024, sp_unpacked_max = 1024 * 1024 * 1024,
-                        sp_file_max = 16 * 1024 * 1024, sp_entries_max = 16384;
+                        sp_file_max = 16 * 1024 * 1024, sp_entries_max = 16384, sp_folders_max = 64;
 
 static NSString *sha256_hex(NSData *data) {
     CC_SHA256_CTX ctx;
@@ -88,7 +88,10 @@ static NSArray<SPZipEntry *> *zip_entries(NSData *zip, NSArray<NSString *> *name
         BOOL directory = [path hasSuffix:@"/"];
         NSString *file = directory ? [path substringToIndex:path.length - 1] : path;
         NSArray<NSString *> *parts = [file componentsSeparatedByString:@"/"];
-        if (![names containsObject:parts.firstObject] || (!directory && parts.count < 2)) return nil;
+        // A loose file beside the folders (a README, a changelog) belongs to no addon: skipped, never written.
+        if (!directory && parts.count < 2) continue;
+        // `names` nil: any folder, for a package added by link, whose folders aren't known until it's read.
+        if (names && ![names containsObject:parts.firstObject]) return nil;
         for (NSString *part in parts) if (!part.length || [part isEqual:@"."] || [part isEqual:@".."]) return nil;
         if (directory) continue;
         total += plain;
@@ -102,7 +105,14 @@ static NSArray<SPZipEntry *> *zip_entries(NSData *zip, NSArray<NSString *> *name
         [entries addObject:e];
     }
     if (at != end) return nil;
-    for (NSString *name in names) {
+    NSArray<NSString *> *folders = names;
+    if (!folders) {
+        NSMutableOrderedSet<NSString *> *found = [NSMutableOrderedSet orderedSet];
+        for (SPZipEntry *e in entries) [found addObject:[e->file componentsSeparatedByString:@"/"].firstObject];
+        if (!found.count || found.count > sp_folders_max) return nil;
+        folders = found.array;
+    }
+    for (NSString *name in folders) {
         BOOL toc = NO;
         for (SPZipEntry *e in entries) if (is_toc(e->file, name)) { toc = YES; break; }
         if (!toc) return nil;
@@ -323,14 +333,150 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
     ];
 }
 
-NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *flavor, SPFetch fetch) {
+// The app's own addons (sp_addons_place) are never a link's or the catalog's to write or remove.
+static BOOL is_own_addon(NSString *name) {
+    return [@[@"SPMovie", @"SPHover", @"SPTouchBars"] containsObject:name];
+}
+
+// A folder name a record or a link may name: one path component, nothing hidden or relative.
+static BOOL is_folder_name(id name) {
+    return [name isKindOfClass:NSString.class] && [name length] && [name length] <= 128 && ![name hasPrefix:@"."] &&
+           ![name containsString:@"/"] && ![name containsString:@"\\"] && ![name containsString:@"\0"] && !is_own_addon(name);
+}
+
+static NSString *record_path(NSString *cache, NSString *game) {
+    return [cache stringByAppendingFormat:@".%@.installed", game.lastPathComponent];
+}
+
+NSArray<NSString *> *sp_addon_catalog(NSString *flavor) {
+    NSMutableOrderedSet<NSString *> *labels = [NSMutableOrderedSet orderedSet];
+    for (NSDictionary *a in sp_default_addons()) if ([a[@"flavors"] containsObject:flavor]) [labels addObject:a[@"label"]];
+    return labels.array;
+}
+
+BOOL sp_addon_uninstall(NSString *cache, NSString *game, NSArray<NSString *> *names, NSString **line) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *root = [game stringByAppendingPathComponent:@"Interface/AddOns"];
+    // Interface and AddOns themselves must be real folders, so a removal can't land outside the game.
+    for (NSString *dir in @[[game stringByAppendingPathComponent:@"Interface"], root])
+        if ([[fm attributesOfItemAtPath:dir error:nil][NSFileType] isEqual:NSFileTypeSymbolicLink]) {
+            *line = @"addons: AddOns is a symbolic link; nothing removed"; return NO;
+        }
+    NSUInteger removed = 0;
+    for (NSString *name in names) {
+        if (!is_folder_name(name)) continue;
+        // removeItemAtPath: on a link removes the link, never what it points to.
+        if ([fm removeItemAtPath:[root stringByAppendingPathComponent:name] error:nil]) removed++;
+    }
+    [fm removeItemAtPath:record_path(cache, game) error:nil];
+    *line = [NSString stringWithFormat:@"addons: removed %lu of %@", (unsigned long)removed, [names componentsJoinedByString:@", "]];
+    return YES;
+}
+
+NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *flavor, NSSet<NSString *> *off,
+                                  NSSet<NSString *> *taken, SPFetch fetch) {
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     for (NSDictionary *a in sp_default_addons()) {
         if (![a[@"flavors"] containsObject:flavor]) continue;
-        NSString *line = nil;
-        install_package(a[@"label"], [cache stringByAppendingPathComponent:a[@"file"]], game,
-                        [NSURL URLWithString:a[@"url"]], a[@"sha256"], a[@"names"], fetch, &line);
+        NSString *line = nil, *zip = [cache stringByAppendingPathComponent:a[@"file"]];
+        // A link that installs the same folders wins: otherwise each launch would rewrite the other's files. First,
+        // so switching this one off can't delete the folders the link just wrote.
+        if ([taken intersectsSet:[NSSet setWithArray:a[@"names"]]]) {
+            [lines addObject:[NSString stringWithFormat:@"addons: %@ skipped, a link installs it", a[@"label"]]];
+            continue;
+        }
+        // Off in Settings: what this package installed (its record says so) is removed once, then nothing.
+        // A folder never installed by it, say one copied in by hand, has no record and stays.
+        if ([off containsObject:a[@"label"]]) {
+            if ([NSFileManager.defaultManager fileExistsAtPath:record_path(zip, game)]) sp_addon_uninstall(zip, game, a[@"names"], &line);
+            else line = [NSString stringWithFormat:@"addons: %@ off", a[@"label"]];
+            [lines addObject:line];
+            continue;
+        }
+        install_package(a[@"label"], zip, game, [NSURL URLWithString:a[@"url"]], a[@"sha256"], a[@"names"], fetch, &line);
         if (line) [lines addObject:line];
     }
     return lines.count ? [lines componentsJoinedByString:@"\n"] : @"addons: no default addons for this game";
+}
+
+// ---- addons added by link
+
+// Where a pasted link may point: CurseForge's file servers, the "click here" download link on a
+// curseforge.com file's download page (it redirects to those servers: the website, not CurseForge's
+// keyed developer API), or a GitHub release's asset. HTTPS only.
+NSURL *sp_addon_link_url(NSString *text, NSString **problem) {
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSURLComponents *c = [NSURLComponents componentsWithString:trimmed];
+    NSString *host = c.host.lowercaseString, *path = c.path ?: @"";
+    if (!c || ![c.scheme.lowercaseString isEqual:@"https"] || !host.length || c.user || c.password || c.port) {
+        *problem = @"Paste an https:// link."; return nil;
+    }
+    NSRegularExpression *curseforge = [NSRegularExpression regularExpressionWithPattern:@"^/api/v1/mods/[0-9]+/files/[0-9]+/download/?$" options:0 error:nil];
+    NSRegularExpression *github = [NSRegularExpression regularExpressionWithPattern:@"^/[^/]+/[^/]+/releases/download/[^/]+/[^/]+\\.zip$"
+                                                                            options:NSRegularExpressionCaseInsensitive error:nil];
+    NSRange all = NSMakeRange(0, path.length);
+    BOOL ok = (([host isEqual:@"edge.forgecdn.net"] || [host isEqual:@"mediafilez.forgecdn.net"]) &&
+               [path hasPrefix:@"/files/"] && [path.lowercaseString hasSuffix:@".zip"]) ||
+              ([host isEqual:@"www.curseforge.com"] && [curseforge numberOfMatchesInString:path options:0 range:all]) ||
+              ([host isEqual:@"github.com"] && [github numberOfMatchesInString:path options:0 range:all]);
+    if (!ok) {
+        *problem = [host hasSuffix:@"curseforge.com"]
+            ? @"That's a CurseForge page, not its download. On the file's download page, copy the \"click here\" link."
+            : @"Use a CurseForge download link (www.curseforge.com/api/v1/mods/…/download or edge.forgecdn.net/files/…) or a GitHub release's .zip.";
+        return nil;
+    }
+    c.fragment = nil;
+    return c.URL;
+}
+
+NSDictionary *sp_addon_link_place(NSString *cache, NSString *game, NSDictionary *link, SPFetch fetch, NSString **line) {
+    NSMutableDictionary *out = [link mutableCopy];
+    NSString *problem = nil;
+    NSURL *url = [link[@"url"] isKindOfClass:NSString.class] ? sp_addon_link_url(link[@"url"], &problem) : nil;
+    if (!url) {
+        out[@"status"] = problem ?: @"Not a link";
+        *line = [NSString stringWithFormat:@"addons: link refused (%@)", out[@"status"]];
+        return out;
+    }
+    NSString *sha = link[@"sha256"];
+    NSArray *names = link[@"names"];
+    BOOL pinned = [sha isKindOfClass:NSString.class] && sha.length == 64 && [names isKindOfClass:NSArray.class] && [names count];
+    for (id name in pinned ? names : @[]) if (!is_folder_name(name)) pinned = NO;
+    if (!pinned) {
+        // First launch since it was added: fetch it, read which addon folders it holds, and pin it from then on
+        // to these bytes, as the catalog's are pinned; a later different file at the same link is refused
+        // rather than installed unseen. Remove and add the link again to take a new file.
+        NSData *zip = fetch(url, NSMakeRange(0, 0), &problem);
+        if (!zip || zip.length > sp_zip_max) {
+            out[@"status"] = [NSString stringWithFormat:@"Couldn't download (%@); trying again next start", problem ?: @"too large"];
+            *line = [NSString stringWithFormat:@"addons: link unavailable (%@)", problem ?: @"too large"];
+            return out;
+        }
+        NSArray<SPZipEntry *> *entries = zip_entries(zip, nil);
+        NSMutableOrderedSet<NSString *> *found = [NSMutableOrderedSet orderedSet];
+        for (SPZipEntry *e in entries) [found addObject:[e->file componentsSeparatedByString:@"/"].firstObject];
+        for (NSString *name in found) if (!is_folder_name(name)) entries = nil;
+        if (!entries) {
+            out[@"status"] = @"Not an addon ZIP: each top folder needs its own .toc";
+            *line = @"addons: link isn't an addon package";
+            return out;
+        }
+        sha = sha256_hex(zip);
+        names = found.array;
+        NSString *file = [NSString stringWithFormat:@"link-%@.zip", [sha substringToIndex:16]];
+        [NSFileManager.defaultManager createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:nil];
+        if (![zip writeToFile:[cache stringByAppendingPathComponent:file] atomically:YES]) {
+            out[@"status"] = @"Couldn't save the download; trying again next start";
+            *line = @"addons: couldn't cache a link's package";
+            return out;
+        }
+        out[@"sha256"] = sha; out[@"names"] = names; out[@"file"] = file;
+    }
+    NSString *file = [out[@"file"] isKindOfClass:NSString.class] && is_folder_name(out[@"file"])
+        ? out[@"file"] : [NSString stringWithFormat:@"link-%@.zip", [sha substringToIndex:16]];
+    NSString *label = [names componentsJoinedByString:@", "];
+    BOOL ok = install_package(label, [cache stringByAppendingPathComponent:file], game, url, sha, names, fetch, line);
+    out[@"status"] = ok ? [@"Installed: " stringByAppendingString:label]
+                        : [NSString stringWithFormat:@"%@: not installed this start", label];
+    return out;
 }

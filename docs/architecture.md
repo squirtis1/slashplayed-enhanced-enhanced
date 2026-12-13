@@ -462,6 +462,17 @@ ZIP paths, sizes, CRCs, and the required TOCs are checked before files are insta
 are logged, let the game start, and retry next launch. `AddonDownloadTests` uses made-up packages to
 check caching, repair, saved settings, and rejected archives.
 
+The pinned list is a catalog (`sp_addon_catalog`): Settings > Games > a game > Addons gives each entry a
+switch, saved as `sp_addons_off_<flavor>`; a switched-off entry is skipped, and what its package
+installed (its `.installed` record says what) is removed once. The same page takes links
+(`sp_addon_links_<flavor>`): a curseforge.com download-page link (`/api/v1/mods/<id>/files/<id>/download`,
+the website's redirect to its file servers, not the keyed developer API), a forgecdn.net file, or a GitHub
+release's `.zip` (`sp_addon_link_url`). On the next start `place_addons` (launcher.m) fetches each new link,
+reads its top folders from the ZIP (each must hold its own TOC; loose files beside them are skipped, and
+the app's own addons can't be named), pins it to that SHA-256 and those folders, and installs it through
+the same installer, writing a status back for Settings. A link installing a catalog entry's folders
+replaces it. Removing a link queues its folders in `sp_addon_links_removed_<flavor>` for the next start.
+
 What the device holds for it, all in the app's container:
 
 | What | Where | Written by | Gone when |

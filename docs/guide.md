@@ -178,6 +178,15 @@ adjust scale and columns. The download includes BagBrother and the bank and conf
 It is cached for later launches, including offline; a failed download lets you play and retries on
 the next launch. Saved settings and WoW's AddOns enable/disable choices are preserved.
 
+**Settings > Games > a game > Addons** lists the addons that download this way: switch any off to stop
+it and remove its folder at the next start (its saved settings stay). Below them, **Added from Links**
+installs other addons from CurseForge: open the addon's **Files** tab, pick a file for your game, tap
+**Download**, copy the **click here** link on the download page, paste it, and tap **Add Link**. A
+forgecdn.net file link or a GitHub release's `.zip` works too. It downloads the next time you start the
+game, and the page then shows which addons it installed. The first download is kept; to update, swipe
+the link away and add the new file's link. Each top folder in the ZIP must be an addon with its own
+`.toc`.
+
 Forever includes **SPTouchBars**, installed automatically when you start the game. Open **WoW Settings >
 AddOns > SPTouchBars > Edit layout**, or type `/sptouch`, to choose how many circular spell buttons appear, move and resize them, and arrange
 the bottom utility bar. The new buttons start empty and use their own saved assignments: drag spells

@@ -7,6 +7,7 @@
 #import <UIKit/UIKit.h>
 #import "spsign.h"
 #import "splogo.h"  // the start screen's logo (spstartscreen.swift)
+#import "spaddons.h"  // the Addons page: the catalog's switches and links checked as they're added (spsettings.swift)
 
 NS_ASSUME_NONNULL_BEGIN
 

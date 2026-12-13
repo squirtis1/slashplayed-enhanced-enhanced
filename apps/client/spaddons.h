@@ -1,11 +1,28 @@
-// Optional addons fetched directly from their publisher, before the game loads. Nothing is fetched
+// Optional addons fetched directly from their publisher, before the game loads: the pinned catalog, each with
+// a switch in Settings, and the links a person adds there (Settings > Games > a game > Addons). Nothing is fetched
 // after a valid package is cached; a failure is logged and never prevents playing the game.
 #import "spcdn.h"
 
 NS_ASSUME_NONNULL_BEGIN
-// The default addons the flavor supports (Bagnon, Auctionator, HealBot, RestedXP Guides, OneForAll for
-// Forever), cached in `cache`: one log line each, joined by newlines.
-NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *flavor, SPFetch fetch);
+// The catalog: the pinned addons the flavor supports (Bagnon, Auctionator, Questie, ...), cached in `cache`: one
+// log line each, joined by newlines. Labels in `off` (Settings' switches) aren't installed, and what one's package
+// installed earlier is removed; one whose folders a link installs (`taken`) is skipped.
+NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *flavor, NSSet<NSString *> *off,
+                                  NSSet<NSString *> *taken, SPFetch fetch);
+// The catalog's labels for a flavor, in order: Settings' switches.
+NSArray<NSString *> *sp_addon_catalog(NSString *flavor);
+
+// A pasted link, checked: a CurseForge download (the curseforge.com download page's link, or forgecdn.net's file)
+// or a GitHub release's .zip, https only. nil, with what to tell the person, for anything else.
+NSURL *_Nullable sp_addon_link_url(NSString *text, NSString *_Nullable *_Nonnull problem);
+// One added link (url, and once installed sha256, names, file): the first time, fetched, its addon folders read
+// from the ZIP, and pinned to those bytes; then installed like the catalog's. Returns the link to save, with
+// `status` for Settings.
+NSDictionary *sp_addon_link_place(NSString *cache, NSString *game, NSDictionary *link, SPFetch fetch,
+                                  NSString *_Nullable *_Nonnull line);
+// Removes the named folders from the game's AddOns (never the app's own SPMovie, SPHover, or SPTouchBars) and
+// the record for the package cached at `cache`. Saved settings (WTF) are kept.
+BOOL sp_addon_uninstall(NSString *cache, NSString *game, NSArray<NSString *> *names, NSString *_Nullable *_Nonnull line);
 
 // Shared package installer, also exercised with made-up ZIPs in the companion tests. SHA-256 is pinned
 // by the caller. Only files under `names` are accepted, each folder with a TOC of its own name

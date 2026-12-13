@@ -246,6 +246,42 @@ static void default_render_scale(NSString *flavor) {
 // Never without the switch: people answer the narrator question themselves. Only lines the file doesn't
 // have, so a value the game or a person set stays. The photosensitivity warning is left alone: it
 // dismisses itself.
+// The downloaded addons (spaddons.m), from Settings > Games > a game > Addons: links removed there first
+// (sp_addon_links_removed_<flavor>: their folders go), then each added link (sp_addon_links_<flavor>), pinned
+// on its first download and saved back with a status Settings shows, then the catalog, minus the labels
+// switched off (sp_addons_off_<flavor>) and any whose folders a link installs. The cached ZIPs also repair
+// missing files offline, and a failed download never prevents starting the game.
+static void place_addons(NSString *flavor, void (^pump)(double)) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *cache = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/spaddons"];
+    NSString *game = [NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Documents/_%@_", flavor]];
+    NSString *linksKey = [@"sp_addon_links_" stringByAppendingString:flavor];
+    NSString *removedKey = [@"sp_addon_links_removed_" stringByAppendingString:flavor];
+    SPFetch fetch = sp_cdn_session(pump, 8, nil);
+    for (NSDictionary *gone in [defaults arrayForKey:removedKey]) {
+        if (![gone isKindOfClass:NSDictionary.class] || ![gone[@"names"] isKindOfClass:NSArray.class] ||
+            ![gone[@"file"] isKindOfClass:NSString.class] || [gone[@"file"] containsString:@"/"]) continue;
+        NSString *line = nil;
+        sp_addon_uninstall([cache stringByAppendingPathComponent:gone[@"file"]], game, gone[@"names"], &line);
+        say(line);
+    }
+    [defaults removeObjectForKey:removedKey];
+    NSMutableArray *links = [NSMutableArray array];
+    NSMutableSet<NSString *> *taken = [NSMutableSet set];
+    for (NSDictionary *link in [defaults arrayForKey:linksKey]) {
+        if (![link isKindOfClass:NSDictionary.class]) continue;
+        NSString *line = nil;
+        NSDictionary *placed = sp_addon_link_place(cache, game, link, fetch, &line);
+        say(line);
+        if ([placed[@"names"] isKindOfClass:NSArray.class]) [taken addObjectsFromArray:placed[@"names"]];
+        [links addObject:placed];
+    }
+    if (links.count) [defaults setObject:links forKey:linksKey];
+    NSArray *off = [defaults arrayForKey:[@"sp_addons_off_" stringByAppendingString:flavor]];
+    NSString *lines = sp_default_addons_place(cache, game, flavor, [NSSet setWithArray:off ?: @[]], taken, fetch);
+    for (NSString *line in [lines componentsSeparatedByString:@"\n"]) say(line);
+}
+
 static void skip_intro(NSString *flavor) {
     BOOL agent = [NSProcessInfo.processInfo.environment[@"SP_SKIP_INTRO"] isEqual:@"1"];
     NSMutableArray<NSArray<NSString *> *> *cvars = [NSMutableArray arrayWithObject:@[@"playIntroMovie", @"99"]];
@@ -807,12 +843,7 @@ int main(int argc, char **argv) {
                     [NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Documents/_%@_", flavor]],
                     flavor, TARGET_OS_VISION, &addons);
     say(addons);
-    // Download the default addons once each, directly from their publishers (spaddons.m). The cached ZIPs
-    // also repair missing files offline, and a failed download never prevents starting the game.
-    NSString *defaultAddons = sp_default_addons_place([NSHomeDirectory() stringByAppendingPathComponent:@"Library/spaddons"],
-        [NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Documents/_%@_", flavor]],
-        flavor, sp_cdn_session(pump, 8, nil));
-    for (NSString *line in [defaultAddons componentsSeparatedByString:@"\n"]) say(line);
+    place_addons(flavor, pump);
     launch_arguments(flavor, &argc, &argv);
     // Whether a newer build is out than the image's (sppatch.m), which also picks the image: the bundled one
     // or the one an update on the device made, maybe just now (its .build.info row is written once it has
