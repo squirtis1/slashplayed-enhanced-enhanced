@@ -43,34 +43,41 @@ not click or move the cursor. A click keeps the same button until the finger or 
 you release your thumb first. Holding the square while dragging a finger or Pencil gives a right-button
 drag.
 
-Drag the square itself to move it; its position is saved on this device and adapts to the available
-screen area after rotation or resizing. Small thumb movements do not move it. In the start screen's
-**Settings > Controls > Right-click Button**, **Size** adjusts the square and its R label from about 58% to 200%
-of the default size; your choice is saved on this device. The default square is 76 points wide, larger
-than the original 52-point button. **Right-Click Thumb Button** hides or shows it, and **Reset Thumb Button
-Position** returns it to the lower-left side. The existing two-finger right click and three-finger
-middle click remain available.
+Its position is saved on this device and adapts to the available screen area after rotation or
+resizing. Moving it works like every button's (see below). The existing two-finger right click and
+three-finger middle click remain available.
 
-### Keyboard buttons
+### Controls settings
 
-In **Settings > Controls > Keyboard Buttons**, turn **Ctrl**, **Shift**, **Alt**, **Tab**, and **Space** on or off
-individually. They start hidden. Hold a modifier square while clicking with a finger or Apple Pencil,
-using **R**, or pressing another key. Releasing the square releases that modifier. You can hold more
-than one modifier together, and the buttons also work alongside a physical keyboard.
+The start screen's **Settings > Controls** has two pages, **Joystick** and **Buttons**, and the
+settings that apply to all of them:
 
-Drag a modifier square to reposition it, just like **R**. Press anywhere in **Space**'s visible circle
-to hold the spacebar, and lift to release it. Holding still fills the outer ring for **two seconds**;
-once it turns gold, Space releases and you can drag the button to reposition it. Lifting relocks it.
+- **Lock Controls**: the joystick and every button keep working, but none can be moved, so a sliding
+  thumb can't drag one away.
+- **Opacity**: below 100% fades every control so more of the game shows; above 100% (up to 200%)
+  makes them easier to see. A pressed button always shows solid.
+- **Joystick Size** and **Button Size**, set separately. Button Size sets **R**, the keyboard buttons,
+  and the Scroll Wheel together, from 29% to 200%.
+- **Touch Gestures**: Click With and Look Speed.
 
-**Scroll Wheel**, in the same list, is a square you drag a finger up or down on to scroll like a mouse
-wheel: up zooms the camera in, down zooms it out. Scrolls go where you last tapped, so after tapping
-OpenMap's map it zooms the map instead. Rest a finger on it for a moment, then drag, to move it.
-Early movement cancels the unlock, while continuing to hold Space until you lift. An invisible margin
-of about **one centimeter** absorbs stray finger contacts around the circle, just like the joystick.
-A contact starting in that margin cannot become a jump or a drag, even if it drifts into the circle.
+### Buttons
 
-**Button Size** adjusts the keyboard buttons, including Space's surrounding ring.
-**Reset Keyboard Button Positions** restores their default locations. Sizes and positions are saved
+In **Settings > Controls > Buttons**, turn **R (Right-click)**, **Ctrl**, **Shift**, **Alt**, **Tab**,
+**Space**, **ESC**, **Layout**, **Chat**, and **Scroll Wheel** on or off individually. Hold a modifier square
+while clicking with a finger or Apple Pencil, using **R**, or pressing another key. Releasing the square
+releases that modifier. You can hold more than one modifier together, and the buttons also work
+alongside a physical keyboard.
+
+**Every button moves the same way**: hold it with one finger, with no other finger on the screen, for
+**two seconds** while its outline fills, then drag it, and lift to drop it there. A held key lets go
+of its key when the move unlocks. Another finger touching the screen during the hold, or sliding
+before it completes, cancels it, so holding **R** or **Shift** while you play never moves them.
+
+**Scroll Wheel** is a tall pill you drag a finger up or down on to scroll like a mouse wheel: up zooms
+the camera in, down zooms it out. Scrolls go where you last tapped, so after tapping OpenMap's map it
+zooms the map instead.
+
+**Reset Button Positions** restores every button's default location. Sizes and positions are saved
 on this device and stay inside the available screen area after resizing or rotation. Hiding a held
 button, resizing it, or leaving the app releases its key and cancels pending move gestures.
 
@@ -88,12 +95,13 @@ touches that start beyond the shield reach the game. The shield moves with the j
 same width when you resize it. The **R** square stays usable if it overlaps this margin, and hardware
 pointer clicks pass through the invisible margin.
 
-Hold the small **↔** handle at the joystick's upper-right corner for **two seconds**, then drag to
-reposition the whole control. Its border fills while you hold, and the arrow turns gold when unlocked.
+Hold the small **↔** handle on the joystick's ring, at its upper right, for **two seconds**, then drag to
+reposition the whole control. The handle grows and shrinks with the joystick. Its border fills while
+you hold, and the arrow turns gold when unlocked.
 Releasing relocks it. A quick tap or early drag does not move the control; keep your thumb still until
 it unlocks. Character movement with the stick itself stays immediate.
 Dragging the stick itself moves your character. The start screen's **Settings > Controls > Joystick** has
-an on/off switch, a size slider, and **Reset Joystick Position**. Position and size are saved on this
+an on/off switch and **Reset Position**; its size is **Joystick Size** under Controls. Position and size are saved on this
 device, and the control stays inside the game and safe area after resizing. Leaving the app, cancelling
 a touch, or changing the size releases movement. An **!** in the stick means its controller connection
 failed; turn **Left Joystick** off and on to retry.

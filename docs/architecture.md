@@ -1036,7 +1036,7 @@ and scroll events and `NSTextInputClient`), with no event taps. `spevent.m`:
   become `flagsChanged`). Key repeat is synthesized, since UIKit doesn't repeat. `interpretKeyEvents:`
   sends text to `insertText:replacementRange:` and editing keys to `doCommandBySelector:`.
 - **On-screen keys (iPhone and iPad).** `spkeys.m`, included by `spevent.m`, supplies optional Ctrl,
-  Shift, Alt, and Space controls. Settings > Controls > Keyboard Buttons toggles each independently, all off by
+  Shift, Alt, and Space controls. Settings > Controls > Buttons toggles each independently, all off by
   default (`sp_ctrl_enabled`, `sp_shift_enabled`, `sp_alt_enabled`, and `sp_space_enabled`). Each owns
   its touch outside the game's mouse/chord path, sends a normal keyboard press and release, and saves
   its normalized position as `sp_<name>_position`. `sp_keyboard_size` shares a 44–152-point face size,
@@ -1064,10 +1064,13 @@ and scroll events and `NSTextInputClient`), with no event taps. `spevent.m`:
   square above the game. Its touch belongs to its own UIKit control, never to the game's mouse or
   finger chords. Holding it latches a new game finger or Apple Pencil touch to the right button until
   it lifts; the square alone emits no mouse event. The event's active touches settle simultaneous
-  delivery order. Moving the square at least 10 points repositions it inside the game and safe area;
-  `sp_thumb_position` stores normalized coordinates. `sp_thumb_size` stores its width (44–152 points,
-  default 76); the label scales with it, and small windows shrink it without changing the saved size.
-  `sp_thumb_enabled` defaults on and Settings > Controls > Right-click Button changes its layout.
+  delivery order. Like every on-screen button it moves by `SPMoveHold` (in `spthumb.m`): two seconds held
+  alone and still (no other touch landing, which `SPInputView`'s hitTest counts), then a drag, inside the
+  game and safe area;
+  `sp_thumb_position` stores normalized coordinates. It shares `sp_keyboard_size` with the keys (22–152 points,
+  default 44); the label scales with it, and small windows shrink it without changing the saved size.
+  `sp_controls_opacity` (0.2–2, default 1) fades every control below 1 and strengthens its resting colours above.
+  `sp_thumb_enabled` defaults on; Settings > Controls > Buttons lists it with the keys.
   Cancellation and scene deactivation clear held input.
 - **Virtual left stick (iPhone and iPad).** `spjoystick.m`, also included by `spevent.m`, owns a separate
   UIKit touch and a hidden `GCVirtualController` configured with only `GCInputLeftThumbstick`. The

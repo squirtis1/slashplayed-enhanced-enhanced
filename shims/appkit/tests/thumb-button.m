@@ -154,8 +154,12 @@ static void sp_test_run(SPInputView *view, SPThumbButton *thumb) {
     sp_test_check(CGPointEqualToPoint(thumb.center, initial), @"Small thumb drift does not reposition the square.");
     hold.at = CGPointMake(initial.x + 150, initial.y - 120);
     sp_test_send(hold, UITouchPhaseMoved, heldEvent);
+    sp_test_check(CGPointEqualToPoint(thumb.center, initial), @"An early drag doesn't move the square: moving takes the hold.");
+    [thumb beginMove];  // what the two-second hold does once it completes
+    hold.at = CGPointMake(initial.x + 300, initial.y - 240);
+    sp_test_send(hold, UITouchPhaseMoved, heldEvent);
     CGPoint moved = thumb.center;
-    sp_test_check(!CGPointEqualToPoint(moved, initial), @"Dragging the square moves it.");
+    sp_test_check(!CGPointEqualToPoint(moved, initial), @"After the hold, dragging the square moves it.");
     sp_test_check(sp_events.count == 0 && CGPointEqualToPoint(pointer, sp_mouse), @"Dragging the square never reaches the game.");
     sp_test_send(hold, UITouchPhaseEnded, heldEvent);
     sp_test_check([defaults arrayForKey:sp_thumb_position_key].count == 2, @"The position is persisted.");
@@ -168,6 +172,7 @@ static void sp_test_run(SPInputView *view, SPThumbButton *thumb) {
     sp_test_check(CGRectContainsRect(smaller, restored.frame), @"A resized screen keeps the square inside its safe area.");
     hold = sp_test_touch(thumb, thumb.center); heldEvent = sp_test_event(@[hold]);
     sp_test_send(hold, UITouchPhaseBegan, heldEvent);
+    [thumb beginMove];
     hold.at = CGPointMake(-1000, -1000);
     sp_test_send(hold, UITouchPhaseMoved, heldEvent);
     sp_test_send(hold, UITouchPhaseEnded, heldEvent);
@@ -321,7 +326,7 @@ static void sp_test_pencil(SPInputView *view, SPThumbButton *thumb) {
         label.autoresizingMask = UIViewAutoresizingFlexibleWidth; label.numberOfLines = 0;
         label.textAlignment = NSTextAlignmentCenter; label.textColor = UIColor.whiteColor;
         label.font = [UIFont systemFontOfSize:23 weight:UIFontWeightMedium];
-        label.text = [result stringByAppendingString:@"\n\nHold R + tap elsewhere to right-click.\nHold Ctrl, Shift, or Alt to modify input.\nHold the joystick arrow for 2 s, then drag. Tap ESC or Layout.\nReal virtual controller; no game loaded."];
+        label.text = [result stringByAppendingString:@"\n\nHold R + tap elsewhere to right-click.\nHold Ctrl, Shift, or Alt to modify input.\nHold the joystick arrow or any button alone for 2 s, then drag. Tap ESC or Layout.\nReal virtual controller; no game loaded."];
         label.userInteractionEnabled = NO; [view addSubview:label];
 }
 @end

@@ -800,6 +800,13 @@ static double sp_chord_window(void) {
     for (SPKeyboardButton *button in _keyboardButtons) [button layoutInRect:CGRectIntersection(safe, sp_game_rect())];
 }
 
+// Every touch that lands in the game hit-tests here first, so this counts landings for SPMoveHold
+// (spthumb.m): a button's move hold only unlocks when no other finger landed while it was held.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (event.type == UIEventTypeTouches) sp_touch_landings++;
+    return [super hitTest:point withEvent:event];
+}
+
 - (void)sp_thumb_preferences:(NSNotification *)notification {
     [self setNeedsLayout];
 }

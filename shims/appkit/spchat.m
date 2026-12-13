@@ -5,6 +5,7 @@
 //   Type: the text is typed into whichever game text box has focus (an addon's), no Enter.
 //   Paste: Cmd+V to the game, which reads the device clipboard (sppasteboard.m): fastest for a long
 //          import code, which typing would send one key at a time.
+//   Clear: empties that focused game box, which Type and Paste fill but nothing else can empty by touch.
 // Text reaches the game as key presses, each character on its US-layout key with Shift held where the
 // layout needs it, so it reads the same whether the game takes the event's characters or translates the
 // key code (UCKeyTranslate, the CoreServices shim). Characters the layout lacks ride on the A key with
@@ -58,6 +59,15 @@ static void sp_chat_send(NSString *text, NSTimeInterval delay) {
 // Cmd+V: the game pastes from the device clipboard into its focused box.
 static void sp_chat_paste(void) {
     sp_touch_key(0xE3, YES); sp_chat_tap(0x19); sp_touch_key(0xE3, NO);
+}
+
+// Clear: Cmd+A and Delete, the way a Mac empties a text box. Then Delete and Forward Delete, enough
+// times for a long import code, in case a box has no select-all: either way it ends empty, and once it
+// is, the rest press nothing (keys with no binding, in a box with no text).
+static void sp_chat_clear(void) {
+    sp_touch_key(0xE3, YES); sp_chat_tap(0x04); sp_touch_key(0xE3, NO);
+    sp_chat_tap(0x2A);
+    for (int i = 0; i < 512; i++) { sp_chat_tap(0x2A); sp_chat_tap(0x4C); }
 }
 
 @interface SPChatComposer : UIView <UITextFieldDelegate>
@@ -129,7 +139,7 @@ static const CGFloat sp_chat_row = 46, sp_chat_chip = 30, sp_chat_gap = 6;
     _field.accessibilityIdentifier = @"sp.chat-field";
     [self addSubview:_field];
     NSMutableArray *buttons = [NSMutableArray array];
-    for (NSArray *info in @[@[@"Chat", @"sp.chat-send"], @[@"Type", @"sp.chat-type"], @[@"Paste", @"sp.chat-paste"],
+    for (NSArray *info in @[@[@"Chat", @"sp.chat-send"], @[@"Type", @"sp.chat-type"], @[@"Paste", @"sp.chat-paste"], @[@"Clear", @"sp.chat-clear"],
                             @[@"✕", @"sp.chat-cancel"]]) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         [b setTitle:info[0] forState:UIControlStateNormal];
@@ -232,6 +242,7 @@ static const CGFloat sp_chat_row = 46, sp_chat_chip = 30, sp_chat_gap = 6;
     if ([which isEqualToString:@"sp.chat-send"]) sp_chat_send(text, 0.25);
     else if ([which isEqualToString:@"sp.chat-type"]) sp_chat_type(text);
     else if ([which isEqualToString:@"sp.chat-paste"]) sp_chat_paste();
+    else if ([which isEqualToString:@"sp.chat-clear"]) sp_chat_clear();
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     [self tapped:_buttons[0]];

@@ -7,7 +7,7 @@ static NSString *const sp_joystick_size_key = @"sp_joystick_size";
 static const CGFloat sp_joystick_default_size = 108, sp_joystick_min_size = 100, sp_joystick_max_size = 260;
 // About one centimeter on a full-size iPad. Fixed points keep the shield independent of stick size.
 static const CGFloat sp_joystick_touch_margin = 52;
-static const NSTimeInterval sp_joystick_move_hold = 2;
+static const NSTimeInterval sp_joystick_move_hold = 2;  // sp_move_hold's, the same hold as every button
 
 @protocol SPMovableControl <NSObject>
 - (void)beginMove:(UITouch *)touch;
@@ -69,7 +69,6 @@ static const NSTimeInterval sp_joystick_move_hold = 2;
     UIColor *gold = [UIColor colorWithRed:0.78 green:0.73 blue:0.59 alpha:1];
     _progress = [NSClassFromString(@"CAShapeLayer") layer];  // QuartzCore isn't linked, as spwindow.m
     _progress.frame = self.bounds;
-    _progress.path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(2, 2, 40, 40) cornerRadius:10].CGPath;
     _progress.fillColor = UIColor.clearColor.CGColor;
     _progress.strokeColor = gold.CGColor;
     _progress.lineWidth = 2;
@@ -94,9 +93,16 @@ static const NSTimeInterval sp_joystick_move_hold = 2;
     if (self.ring) self.layer.borderColor = [gold colorWithAlphaComponent:highlighted ? 1 : 0.25].CGColor;
     self.accessibilityValue = highlighted ? @"Unlocked for dragging" : @"Hold for two seconds";
 }
+// Sized from its own bounds, which follow the stick's size (SPJoystick's layoutInRect), so the grip,
+// the countdown outline, and the touch target stay one square at any size.
 - (void)layoutSubviews {
     [super layoutSubviews];
+    CGFloat s = self.bounds.size.width;
     _progress.frame = self.bounds;
+    _progress.path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 2, 2) cornerRadius:s * 0.23].CGPath;
+    _grip.frame = CGRectInset(self.bounds, s * 0.18, s * 0.18);
+    _grip.font = [UIFont systemFontOfSize:round(s * 0.48) weight:UIFontWeightSemibold];
+    _grip.layer.cornerRadius = s * 0.16;
     _grip.hidden = self.ring;
     if (self.ring) {
         self.layer.cornerRadius = self.bounds.size.width / 2;
@@ -181,9 +187,6 @@ static const NSTimeInterval sp_joystick_move_hold = 2;
     self.layer.zPosition = 1200;
     self.layer.borderWidth = 1.5;
     UIColor *gold = [UIColor colorWithRed:0.78 green:0.73 blue:0.59 alpha:1];
-    // Faint so the game shows through: half the original outline, a quarter of its fill.
-    self.layer.borderColor = [gold colorWithAlphaComponent:0.3].CGColor;
-    self.backgroundColor = [UIColor colorWithWhite:0.06 alpha:0.11];
     self.isAccessibilityElement = NO;  // keep the move handle independently discoverable
     self.accessibilityIdentifier = @"sp.left-joystick";
     _shield = [SPJoystickShield new];
@@ -194,7 +197,6 @@ static const NSTimeInterval sp_joystick_move_hold = 2;
     [self addSubview:_shield];
     _knob = [UIView new];
     _knob.userInteractionEnabled = NO;
-    _knob.backgroundColor = [gold colorWithAlphaComponent:0.33];
     [self addSubview:_knob];
     _status = [UILabel new];
     _status.userInteractionEnabled = NO;
@@ -205,7 +207,18 @@ static const NSTimeInterval sp_joystick_move_hold = 2;
     _handle = [[SPJoystickHandle alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
     _handle.joystick = self;
     [self addSubview:_handle];
+    [self paint];
     return self;
+}
+
+// Faint so the game shows through (half the original outline, a quarter of its fill), scaled by
+// Settings > Controls > Opacity (sp_controls_opacity, spthumb.m); lifted while moving.
+- (void)paint {
+    UIColor *gold = [UIColor colorWithRed:0.78 green:0.73 blue:0.59 alpha:1];
+    self.layer.borderColor = [gold colorWithAlphaComponent:sp_rest_alpha(0.3)].CGColor;
+    self.backgroundColor = [UIColor colorWithWhite:0.06 alpha:sp_rest_alpha(0.11)];
+    _knob.backgroundColor = [gold colorWithAlphaComponent:sp_rest_alpha(0.33)];
+    self.alpha = sp_control_alpha(NO, _moving);
 }
 
 - (CGPoint)value { return _value; }
@@ -326,8 +339,14 @@ static const NSTimeInterval sp_joystick_move_hold = 2;
         self.layer.cornerRadius = size / 2;
         self.center = CGPointMake(centers.origin.x + centers.size.width * _position.x,
                                  centers.origin.y + centers.size.height * _position.y);
-        _handle.frame = CGRectMake(size - 44, 0, 44, 44);
+        // The ↔ handle grows with the stick (a third of it, 32 to 48 points) and sits centred on the
+        // ring at its top right, so it stays on the control at every size instead of drifting out to
+        // the bounding square's corner as the stick grows.
+        CGFloat r = size / 2, hs = round(MAX(32, MIN(48, size / 3)));
+        CGPoint at = CGPointMake(r + r * M_SQRT1_2, r - r * M_SQRT1_2);
+        _handle.frame = CGRectMake(round(at.x - hs / 2), round(at.y - hs / 2), hs, hs);
         _handle.hidden = sp_controls_locked();  // locked: no move handle to grab
+        [self paint];
         _shield.frame = CGRectInset(self.bounds, -sp_joystick_touch_margin, -sp_joystick_touch_margin);
         [self drawValue];
     }
@@ -336,8 +355,9 @@ static const NSTimeInterval sp_joystick_move_hold = 2;
 
 - (BOOL)containsStickPoint:(CGPoint)point {
     CGFloat r = self.bounds.size.width / 2;
-    return CGRectContainsPoint(self.bounds, point) &&
-           (hypot(point.x - r, point.y - r) <= r || CGRectContainsPoint(_handle.frame, point));
+    // The handle straddles the ring, so it can reach past the stick's square: test it on its own.
+    if (!_handle.hidden && CGRectContainsPoint(_handle.frame, point)) return YES;
+    return CGRectContainsPoint(self.bounds, point) && hypot(point.x - r, point.y - r) <= r;
 }
 
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
@@ -408,6 +428,7 @@ static const NSTimeInterval sp_joystick_move_hold = 2;
     [self sendValue:CGPointZero];
     [self endMove];
     _moving = YES;
+    [self paint];  // lifted while it follows the finger
     _fingerStart = [touch locationInView:self.superview];
     _centerStart = self.center;
 }
@@ -422,6 +443,7 @@ static const NSTimeInterval sp_joystick_move_hold = 2;
 - (void)endMove {
     if (!_moving) return;
     _moving = NO;
+    [self paint];
     [NSUserDefaults.standardUserDefaults setObject:@[@(_position.x), @(_position.y)] forKey:sp_joystick_position_key];
 }
 @end

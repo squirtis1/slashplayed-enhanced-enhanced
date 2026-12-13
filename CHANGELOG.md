@@ -8,6 +8,11 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Added
 
+- An Opacity slider for the joystick and every on-screen button (Settings > Controls): below 100%
+  fades them so more of the game shows, above 100% (up to 200%) makes them easier to see. A pressed
+  button always shows solid.
+- A Clear button in the on-screen keyboard's bar: it empties the game text box you tapped, which
+  Type and Paste can fill but nothing else could empty by touch.
 - ESC and Layout buttons: tap ESC to press Esc (closes windows, clears your target, then opens the
   game menu), or Layout to open the touch-bar editor.
 - A camera zoom slider under the minimap (Forever): slide right to zoom in, left to zoom out. Its
@@ -110,6 +115,13 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Changed
 
+- Settings > Controls is reorganized: a Joystick page and a Buttons page (R and the keyboard buttons
+  together, in one list), with what applies to all of them on Controls itself: Lock Controls,
+  Opacity, a Joystick Size slider, a Button Size slider, and the touch gestures (Click With and Look
+  Speed). R now shares Button Size with the keyboard buttons.
+- Every button moves the same way now: hold it with one finger, alone, for two seconds while its
+  outline fills, then drag. A quick slide no longer moves a button by accident, and holding R or
+  Shift while you play never moves them.
 - New touch-bar layouts start with every spell circle at 76; saved layouts keep their sizes.
 - The touch-bar utility bar holds up to 30 icons, up from 12: set Rows to 3 for a 10 by 3 block.
 - Up to 30 touch-bar spell circles, up from 12 (Spells > Spell buttons). Circles 1 to 12 keep
@@ -120,6 +132,8 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Fixed
 
+- The joystick's ↔ move handle grows and shrinks with the joystick and sits on its ring, instead of
+  drifting off to the corner of a large joystick.
 - OpenMap and Questie install. OpenMap's download (226 MB, 589 MB unpacked) was over the
   installer's limit, so it was fetched again and dropped on every launch; Questie was refused for a
   folder whose only TOCs are flavor-named. Large addons now unpack a file at a time, and a launch

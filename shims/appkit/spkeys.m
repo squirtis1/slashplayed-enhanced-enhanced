@@ -1,7 +1,9 @@
-// Optional touch-owned keyboard keys, all the same square that drags to a new spot like R. Ctrl, Shift,
-// Alt, and Space hold their key while touched. ESC (named "menu" in settings) and Layout are tap keys: a tap that doesn't drag
-// sends their keys (Esc; Ctrl+Shift+Alt+F12, which SPTouchBars binds to its layout editor) on lift, so
-// dragging one to move it never opens anything. Tap keys start shown; the held keys start hidden.
+// Optional touch-owned keyboard keys, all the same square, and all moved like R: hold one alone and still
+// for two seconds until its outline fills, then drag (SPMoveHold, spthumb.m). Ctrl, Shift, Alt, Tab, and
+// Space hold their key while touched, and let go of it when the hold unlocks a move. ESC (named "menu" in
+// settings), Layout, and Chat are tap keys: a tap sends their keys (Esc; Ctrl+Shift+Alt+F12, which
+// SPTouchBars binds to its layout editor) on a lift over the square, and a move sends nothing. Tap keys
+// start shown; the held keys start hidden.
 static NSString *const sp_keyboard_size_key = @"sp_keyboard_size";
 // 44 is the slider's 58% (of 76, the original default): small enough to leave the game visible on a phone.
 // 22, half that, is the floor: smaller than Apple's 44-point touch target, by the player's choice.
@@ -9,6 +11,7 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
 
 @interface SPKeyboardButton : UIControl <SPMovableControl>
 @property(nonatomic, readonly) NSString *name;
+@property(nonatomic, readonly) SPMoveHold *moveHold;  // for SPWheelControl, which handles its own touches
 - (instancetype)initWithName:(NSString *)name label:(NSString *)label usage:(unsigned)usage position:(CGPoint)position;
 - (instancetype)initWithName:(NSString *)name label:(NSString *)label tapping:(NSArray<NSNumber *> *)usages
                     position:(CGPoint)position;
@@ -26,6 +29,7 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
     void (^_action)(void);     // a tap key's block, run on lift like _tap; nil otherwise
     UIView *_face;
     UILabel *_label;
+    SPMoveHold *_hold;
     UITouch *_touch;
     CGPoint _position, _defaultPosition, _fingerStart, _centerStart;
     CGRect _centers;
@@ -44,13 +48,14 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
     self.isAccessibilityElement = YES;
     self.accessibilityLabel = usage == 0x2C ? @"Spacebar" : label;
     self.accessibilityTraits = UIAccessibilityTraitButton;
-    self.accessibilityHint = @"Hold to press this key. Drag to save a new position.";
+    self.accessibilityHint = @"Hold to press this key. Hold it alone for two seconds, then drag, to move it.";
     _face = [UIView new]; _face.userInteractionEnabled = NO;
     _face.layer.cornerRadius = 8; _face.layer.borderWidth = 1.5;
     [self addSubview:_face];
     _label = [UILabel new]; _label.text = label; _label.textAlignment = NSTextAlignmentCenter;
     _label.adjustsFontSizeToFitWidth = YES; _label.minimumScaleFactor = 0.5;
     [_face addSubview:_label];
+    _hold = [[SPMoveHold alloc] initWithView:self];
     [self setHighlighted:NO];
     return self;
 }
@@ -58,7 +63,7 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
                     position:(CGPoint)position {
     if (!(self = [self initWithName:name label:label usage:0 position:position])) return nil;
     _tap = [usages copy];
-    self.accessibilityHint = @"Tap to press this key. Drag to save a new position.";
+    self.accessibilityHint = @"Tap to press this key. Hold it alone for two seconds, then drag, to move it.";
     return self;
 }
 - (instancetype)initWithName:(NSString *)name label:(NSString *)label action:(void (^)(void))action position:(CGPoint)position {
@@ -67,14 +72,16 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
     return self;
 }
 - (NSString *)name { return _name; }
+- (SPMoveHold *)moveHold { return _hold; }
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
     UIColor *gold = [UIColor colorWithRed:0.78 green:0.73 blue:0.59 alpha:1];
     // Faint at rest so the game shows through (the fill, behind the text, fainter than the outline);
-    // solid while pressed, so a press is unmistakable.
-    _face.backgroundColor = highlighted ? gold : [UIColor colorWithWhite:0.06 alpha:0.2];
-    _face.layer.borderColor = [gold colorWithAlphaComponent:highlighted ? 1 : 0.35].CGColor;
+    // solid while pressed, so a press is unmistakable. The opacity setting scales the resting look.
+    _face.backgroundColor = highlighted ? gold : [UIColor colorWithWhite:0.06 alpha:sp_rest_alpha(0.2)];
+    _face.layer.borderColor = [gold colorWithAlphaComponent:highlighted ? 1 : sp_rest_alpha(0.35)].CGColor;
     _label.textColor = highlighted ? [UIColor colorWithWhite:0.06 alpha:1] : gold;
+    self.alpha = sp_control_alpha(highlighted, _moving);
     self.accessibilityValue = _face.accessibilityValue = highlighted ? @"Held" : @"Released";
 }
 - (void)releaseKey {
@@ -88,6 +95,7 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
     for (NSNumber *u in _tap.reverseObjectEnumerator) sp_touch_key(u.unsignedIntValue, NO);
 }
 - (void)cancelInput {
+    [_hold cancel];
     [self releaseKey];
     _touch = nil;
     [self endMove];
@@ -128,6 +136,8 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
     _face.frame = self.bounds;
     _label.frame = CGRectInset(_face.bounds, 4, 0);
     _label.font = [UIFont systemFontOfSize:round(outer * 0.27) weight:UIFontWeightSemibold];
+    [_hold layoutWithCornerRadius:_face.layer.cornerRadius];
+    [self setHighlighted:self.highlighted];  // the opacity may have changed
 }
 - (void)syncWithEvent:(UIEvent *)event {
     if (self.hidden) return;
@@ -143,36 +153,38 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
     if (self.hidden || _touch || _moving) return;
     for (UITouch *touch in touches) if (touch.type == UITouchTypeDirect || touch.type == UITouchTypePencil) {
         _touch = touch;
-        _fingerStart = [touch locationInView:self.superview]; _centerStart = self.center;
         if (!_tap) { sp_touch_key(_usage, YES); _keyDown = YES; }
         [self setHighlighted:YES];
+        __weak SPKeyboardButton *weakSelf = self;
+        [_hold startWithTouch:touch event:event fired:^{
+            SPKeyboardButton *self = weakSelf;
+            if (self && self->_touch) [self beginMove:self->_touch];
+        }];
         break;
     }
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (!_touch || ![touches containsObject:_touch]) return;
-    CGPoint at = [_touch locationInView:self.superview];
-    if (!_moving && hypot(at.x - _fingerStart.x, at.y - _fingerStart.y) < 10) return;
-    if (!_moving && sp_controls_locked()) return;  // locked: the key stays put and still works
-    _moving = YES;  // measured from where the finger landed, so the square tracks it from the first point
+    if (!_moving) { [_hold touchMoved]; return; }  // held in place: a sliding thumb never drags it off
     [self moveWithTouch:_touch];
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (_touch && [touches containsObject:_touch]) {
         [self touchesMoved:touches withEvent:event];
-        if (_tap && !_moving) { [self sendTap]; if (_action) _action(); }
-        [self releaseKey]; _touch = nil; [self endMove];
+        // A tap counts when it lifts over the square (with a little slack), as a UIKit button's does.
+        BOOL over = CGRectContainsPoint(CGRectInset(self.bounds, -16, -16), [_touch locationInView:self]);
+        if (_tap && !_moving && over) { [self sendTap]; if (_action) _action(); }
+        [_hold cancel]; [self releaseKey]; _touch = nil; [self endMove];
     }
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (_touch && [touches containsObject:_touch]) [self cancelInput];
 }
-// A drag keeps the press it started with until lift, as before: a held key stays down while the square
-// moves, and a tap key, once dragged, sends nothing. beginMove is SPMovableControl's, for a move handle
-// (none on a key now that Space is a square), and releases the key first as the handle did.
+// The hold's unlock: a held key lets go of its key (a move presses nothing), and the square lifts and
+// follows the finger from where it is now, until the lift saves the spot.
 - (void)beginMove:(UITouch *)touch {
-    [self releaseKey];
     _moving = YES;
+    [self releaseKey];
     _fingerStart = [touch locationInView:self.superview]; _centerStart = self.center;
 }
 - (void)moveWithTouch:(UITouch *)touch {
@@ -186,6 +198,7 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
 - (void)endMove {
     if (!_moving) return;
     _moving = NO;
+    self.alpha = sp_control_alpha(self.highlighted, NO);
     [NSUserDefaults.standardUserDefaults setObject:@[@(_position.x), @(_position.y)] forKey:_positionKey];
 }
 @end

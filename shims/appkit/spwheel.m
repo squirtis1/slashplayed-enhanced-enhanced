@@ -4,12 +4,12 @@
 // pixels. Notches go where the pointer is, as a real wheel's do: the camera when the last tap was on
 // the world, the map when it was on the map, so whatever the game binds to the wheel (camera zoom by
 // default) needs no binding of its own. Since dragging is its input, it moves by a hold instead: rest
-// a finger on it for sp_wheel_move_hold seconds, then drag (not while controls are locked). It's
+// a finger on it, alone and still, for two seconds until its outline fills, then drag, as every button
+// moves (SPMoveHold, spthumb.m; not while controls are locked). It's
 // SPKeyboardButton's square, so it shares its size setting, saved position, and on/off switch
 // (sp_wheel_enabled), and starts hidden like the held keys; it draws as a pill 2.5 times the keys' width
 // tall, with a haptic tick per notch.
 static const CGFloat sp_wheel_notch = 14;
-static const NSTimeInterval sp_wheel_move_hold = 0.6;
 // A pill sp_wheel_tall times the keys' width, for a longer stroke than a square gives: △ and ▽ at its
 // ends, and grooves between them that roll with the finger, one groove per notch, as a wheel's do.
 static const CGFloat sp_wheel_tall = 2.5;
@@ -23,7 +23,6 @@ static const int sp_wheel_grooves = 7;
     CGPoint _wheelStart;     // where the finger landed, for the hold's stillness
     CGFloat _wheelLast;      // y at the last notch sent
     BOOL _wheelMoving, _wheelScrolled;
-    NSUInteger _wheelHoldGen;  // bumped per touch, so a stale hold timer does nothing
     UIView *_track;          // clips the grooves to the middle of the pill
     NSArray<UIView *> *_grooves;
     UILabel *_up, *_down;
@@ -74,6 +73,7 @@ static const int sp_wheel_grooves = 7;
     _down.frame = CGRectMake(0, h - arrow - 2, w, arrow);
     _track.frame = CGRectMake(w * 0.22, arrow, w * 0.56, MAX(0, h - 2 * arrow));
     [self rollGrooves];
+    [self.moveHold layoutWithCornerRadius:w / 2];  // the hold's outline follows the pill, not the square
     [self bringSubviewToFront:_track]; [self bringSubviewToFront:_up]; [self bringSubviewToFront:_down];
 }
 - (void)rollGrooves {
@@ -107,24 +107,20 @@ static const int sp_wheel_grooves = 7;
         _rollBase = _roll;
         [_tick prepare];
         [self setHighlighted:YES];
-        NSUInteger gen = ++_wheelHoldGen;
         __weak SPWheelControl *weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sp_wheel_move_hold * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ [weakSelf holdFired:gen]; });
+        [self.moveHold startWithTouch:touch event:event fired:^{
+            SPWheelControl *self = weakSelf;
+            if (!self || !self->_wheelTouch || self->_wheelScrolled) { [self.moveHold cancel]; return; }
+            self->_wheelMoving = YES;
+            [self beginMove:self->_wheelTouch];  // the pill lifts: it follows the finger now, and sends nothing
+        }];
         break;
     }
-}
-- (void)holdFired:(NSUInteger)gen {
-    if (gen != _wheelHoldGen || !_wheelTouch || _wheelScrolled || sp_controls_locked()) return;
-    CGPoint at = [_wheelTouch locationInView:self.superview];
-    if (hypot(at.x - _wheelStart.x, at.y - _wheelStart.y) >= 10) return;
-    _wheelMoving = YES;
-    [self beginMove:_wheelTouch];
-    self.alpha = 0.6;  // the square lifts: it follows the finger now, and sends nothing
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (!_wheelTouch || ![touches containsObject:_wheelTouch]) return;
     if (_wheelMoving) { [self moveWithTouch:_wheelTouch]; return; }
+    [self.moveHold touchMoved];  // a scroll is a slide: it cancels the hold before its first notch
     CGFloat y = [_wheelTouch locationInView:self.superview].y;
     // UIKit's y grows downward: a finger moving up is a wheel turned up.
     while (_wheelLast - y >= sp_wheel_notch) { [self sendNotch:1]; _wheelLast -= sp_wheel_notch; _wheelScrolled = YES; }
@@ -141,10 +137,9 @@ static const int sp_wheel_grooves = 7;
     if (_wheelTouch && [touches containsObject:_wheelTouch]) [self finishWheel];
 }
 - (void)finishWheel {
-    _wheelHoldGen++;
+    [self.moveHold cancel];
     _wheelTouch = nil;
     if (_wheelMoving) { _wheelMoving = NO; [self endMove]; }
-    self.alpha = 1;
     [self setHighlighted:NO];
 }
 // Pressed, the face turns solid gold: the grooves and arrows go dark on it, as the keys' labels do.
@@ -152,7 +147,7 @@ static const int sp_wheel_grooves = 7;
     [super setHighlighted:highlighted];
     UIColor *ink = highlighted ? [UIColor colorWithWhite:0.06 alpha:1] : [UIColor colorWithRed:0.78 green:0.73 blue:0.59 alpha:1];
     _up.textColor = _down.textColor = ink;
-    for (UIView *g in _grooves) g.backgroundColor = [ink colorWithAlphaComponent:highlighted ? 0.7 : 0.45];
+    for (UIView *g in _grooves) g.backgroundColor = [ink colorWithAlphaComponent:highlighted ? 0.7 : sp_rest_alpha(0.45)];
 }
 - (void)cancelInput {
     if (_wheelTouch) [self finishWheel];

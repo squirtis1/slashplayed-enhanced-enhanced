@@ -38,12 +38,7 @@ private let chordRightFingerKey = "sp_chord_right_finger"
 // spevent.m's thumb overlay defaults on in this build. Its normalized position is kept on this device.
 private let thumbEnabledKey = "sp_thumb_enabled"
 private let thumbPositionKey = "sp_thumb_position"
-// spthumb.m uses the same point sizes; the slider presents them relative to the larger default.
-private let thumbSizeKey = "sp_thumb_size"
-private let thumbDefaultSize = 44.0  // the slider's 58%, sized for a phone
-// The slider's percentages stay relative to the original defaults, so a size reads the same as before.
-private let thumbPercentBase = 76.0
-private let thumbSizeRange = 22.0...152.0  // 29% to 200%, the keyboard buttons' range
+// R has no size of its own any more: it shares the buttons' one size, keyboardSizeKey (spthumb.m reads it).
 // spjoystick.m exposes only a virtual controller's left stick, with its own saved geometry.
 private let joystickEnabledKey = "sp_joystick_enabled"
 private let joystickPositionKey = "sp_joystick_position"
@@ -72,8 +67,12 @@ private let perfOverlayKey = "sp_perf_overlay"
 // High Frame Rate: the screen's own rate (120 on ProMotion) instead of 60 (spframerate.h). Unset, on for an iPad
 // (always uncapped) and off for an iPhone; the shims read it when the game loads.
 private let highFrameRateKey = "sp_high_frame_rate"
-// Lock Controls: R, the joystick, and the keyboard keys work but don't move (spthumb.m reads it at each touch).
+// Lock Controls: the joystick and every button work but don't move (spthumb.m reads it at each touch).
 private let controlsLockedKey = "sp_controls_locked"
+// Opacity for every on-screen control (spthumb.m's sp_controls_opacity): below 100% fades them, above makes
+// their resting fill and outline stronger, up to twice; 100% when unset, the look they've always had.
+private let controlsOpacityKey = "sp_controls_opacity"
+private let controlsOpacityRange = 0.2...2.0
 
 private func setChordRightFinger(_ right: Bool) {
     if right { UserDefaults.standard.set(true, forKey: chordRightFingerKey) }
@@ -129,7 +128,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 }
 
 enum Page: Hashable {
-    case joystick, rightClick, keyboard, game(String), gameUpdates, acknowledgements, license(License)
+    case joystick, buttons, game(String), gameUpdates, acknowledgements, license(License)
 }
 
 // The confirmations, each with Cancel as its default.
@@ -158,7 +157,7 @@ struct Snapshot {
     var scale = 0
     var chordRightFinger = false
     var thumbEnabled = true
-    var thumbSize = thumbDefaultSize
+    var controlsOpacity = 1.0
     var joystickEnabled = true
     var joystickSize = joystickDefaultSize
     var keyboardEnabled: Set<String> = []
@@ -205,8 +204,6 @@ final class Settings: ObservableObject {
         s.scale = scale == 1 || scale == 2 ? scale : 0
         s.chordRightFinger = UserDefaults.standard.bool(forKey: chordRightFingerKey)
         s.thumbEnabled = UserDefaults.standard.object(forKey: thumbEnabledKey) as? Bool ?? true
-        let thumbSize = (UserDefaults.standard.object(forKey: thumbSizeKey) as? NSNumber)?.doubleValue ?? thumbDefaultSize
-        s.thumbSize = thumbSize.isFinite ? min(thumbSizeRange.upperBound, max(thumbSizeRange.lowerBound, thumbSize)) : thumbDefaultSize
         s.joystickEnabled = UserDefaults.standard.object(forKey: joystickEnabledKey) as? Bool ?? true
         let joystickSize = (UserDefaults.standard.object(forKey: joystickSizeKey) as? NSNumber)?.doubleValue ?? joystickDefaultSize
         s.joystickSize = joystickSize.isFinite ? min(joystickSizeRange.upperBound, max(joystickSizeRange.lowerBound, joystickSize)) : joystickDefaultSize
@@ -221,6 +218,8 @@ final class Settings: ObservableObject {
         s.highFrameRate = UserDefaults.standard.object(forKey: highFrameRateKey) as? Bool
             ?? (UIDevice.current.userInterfaceIdiom != .phone)
         s.controlsLocked = UserDefaults.standard.bool(forKey: controlsLockedKey)
+        let opacity = (UserDefaults.standard.object(forKey: controlsOpacityKey) as? NSNumber)?.doubleValue ?? 1
+        s.controlsOpacity = opacity.isFinite ? min(controlsOpacityRange.upperBound, max(controlsOpacityRange.lowerBound, opacity)) : 1
         s.games = flavors.map { flavor in
             var updated: ObjCBool = false
             let version = sp_game_build(flavor, &updated)?["Version"]
@@ -290,7 +289,7 @@ final class Settings: ObservableObject {
     }
 
     // The drill's states open the real category/page routes: `settings`, `controls`, `joystick`,
-    // `right-click`, `keyboard`, `game-updates`, `display`, `games`, `account`, and `about`.
+    // `buttons` (`right-click` and `keyboard` open it too, as before), `game-updates`, `display`, `games`, `account`, and `about`.
     // `sign-in` opens Sign In…'s screen; `sign-in-launch`
     // (the sign-in screen as a launch with no saved sign-in shows it, full screen; it saves nothing),
     // `vpn`, `pair`, and `pair-code` (the LocalDevVPN wait's and the pairing screen's, the last asking for the
@@ -316,8 +315,9 @@ final class Settings: ObservableObject {
             "game-updates": { self.push(.games, [.gameUpdates]) },
             "controls": { self.push(.controls) },
             "joystick": { self.push(.controls, [.joystick]) },
-            "right-click": { self.push(.controls, [.rightClick]) },
-            "keyboard": { self.push(.controls, [.keyboard]) },
+            "buttons": { self.push(.controls, [.buttons]) },
+            "right-click": { self.push(.controls, [.buttons]) },
+            "keyboard": { self.push(.controls, [.buttons]) },
             "account": { self.push(.account) },
             "display": { self.push(.display) },
             "games": { self.push(.games) },
@@ -460,8 +460,7 @@ struct SettingsView: View {
     private func pageTitle(_ page: Page) -> String {
         switch page {
         case .joystick: "Joystick"
-        case .rightClick: "Right-click Button"
-        case .keyboard: "Keyboard Buttons"
+        case .buttons: "Buttons"
         case .game(let flavor): sp_flavor_name(flavor)
         case .gameUpdates: "Game Updates"
         case .acknowledgements: "Acknowledgements"
@@ -473,8 +472,7 @@ struct SettingsView: View {
         switch page {
         #if !os(visionOS)
         case .joystick: joystick
-        case .rightClick: touch
-        case .keyboard: keyboard
+        case .buttons: buttons
         #endif
         case .game(let flavor):
             if let selected = settings.now.games.first(where: { $0.flavor == flavor }) { game(selected) }
@@ -484,12 +482,62 @@ struct SettingsView: View {
     }
 
     #if !os(visionOS)
+    // Controls: the two kinds of on-screen control, each its own page, and what applies to all of them
+    // (lock, opacity, and the two sizes) here, so nothing global hides on one control's page.
     private var controls: some View {
         Group {
-            Section("On-screen controls") {
+            Section {
                 controlLink("Joystick", icon: "circle.circle", page: .joystick, value: settings.now.joystickEnabled ? "On" : "Off")
-                controlLink("Right-click Button", icon: "cursorarrow.click", page: .rightClick, value: settings.now.thumbEnabled ? "On" : "Off")
-                controlLink("Keyboard Buttons", icon: "keyboard", page: .keyboard, value: "\(settings.now.keyboardEnabled.count) enabled")
+                controlLink("Buttons", icon: "square.grid.2x2", page: .buttons, value: "\(shownButtons) shown")
+            } header: {
+                Text("On-screen Controls")
+            }
+            Section {
+                Toggle("Lock Controls", isOn: Binding(get: { settings.now.controlsLocked }, set: {
+                    settings.now.controlsLocked = $0
+                    UserDefaults.standard.set($0, forKey: controlsLockedKey)
+                }))
+                VStack(alignment: .leading) {
+                    LabeledContent("Opacity", value: "\(Int((settings.now.controlsOpacity * 100).rounded()))%")
+                    Slider(value: Binding(get: { settings.now.controlsOpacity }, set: {
+                        settings.now.controlsOpacity = $0
+                        UserDefaults.standard.set($0, forKey: controlsOpacityKey)
+                    }), in: controlsOpacityRange, step: 0.05)
+                    .accessibilityLabel("Control Opacity")
+                }
+                Button("Reset Opacity") {
+                    settings.now.controlsOpacity = 1
+                    UserDefaults.standard.removeObject(forKey: controlsOpacityKey)
+                }
+                .disabled(settings.now.controlsOpacity == 1)
+            } header: {
+                Text("All Controls")
+            } footer: {
+                Text("Lock Controls keeps the joystick and every button working, but none can be moved, so a sliding thumb can't drag one away. Opacity below 100% fades them so more of the game shows; above 100% makes them easier to see. A pressed button always shows solid.")
+            }
+            Section {
+                VStack(alignment: .leading) {
+                    LabeledContent("Joystick Size", value: "\(Int((settings.now.joystickSize / joystickPercentBase * 100).rounded()))%")
+                    Slider(value: Binding(get: { settings.now.joystickSize }, set: {
+                        settings.now.joystickSize = $0
+                        UserDefaults.standard.set($0, forKey: joystickSizeKey)
+                    }), in: joystickSizeRange, step: 4)
+                    .accessibilityLabel("Joystick Size")
+                }
+                .disabled(!settings.now.joystickEnabled)
+                VStack(alignment: .leading) {
+                    LabeledContent("Button Size", value: "\(Int((settings.now.keyboardSize / keyboardPercentBase * 100).rounded()))%")
+                    Slider(value: Binding(get: { settings.now.keyboardSize }, set: {
+                        settings.now.keyboardSize = $0
+                        UserDefaults.standard.set($0, forKey: keyboardSizeKey)
+                    }), in: keyboardSizeRange, step: 2)
+                    .accessibilityLabel("Button Size")
+                }
+                .disabled(shownButtons == 0)
+            } header: {
+                Text("Size")
+            } footer: {
+                Text("Button Size sets R, the keyboard buttons, and the Scroll Wheel together. Sizes are saved on this device.")
             }
             Section {
                 LabeledContent("Click With") {
@@ -500,13 +548,24 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
                 }
+                VStack(alignment: .leading) {
+                    LabeledContent("Look Speed", value: String(format: "%g×", settings.now.lookSpeed))
+                    Slider(value: Binding(get: { settings.now.lookSpeed }, set: {
+                        settings.now.lookSpeed = $0
+                        UserDefaults.standard.set($0, forKey: lookSpeedKey)
+                    }), in: lookSpeedRange, step: 0.25)
+                    .accessibilityLabel("Look Speed")
+                }
             } header: {
                 Text("Touch Gestures")
             } footer: {
-                Text("Two fingers right-click; three middle-click. Choose which finger sets the click position. With Accessibility Zoom on, three-finger presses lag.")
+                Text("Two fingers right-click; three middle-click. Click With chooses which finger sets the click position. With Accessibility Zoom on, three-finger presses lag. Look Speed is how fast the camera turns when you drag a finger to look around; a mouse, trackpad, or Apple Pencil isn't affected.")
             }
         }
     }
+
+    // R and every keyboard button shown, for the Buttons row and the Button Size slider.
+    private var shownButtons: Int { settings.now.keyboardEnabled.count + (settings.now.thumbEnabled ? 1 : 0) }
 
     private func controlLink(_ title: String, icon: String, page: Page, value: String) -> some View {
         NavigationLink(value: page) {
@@ -692,29 +751,26 @@ struct SettingsView: View {
                 UserDefaults.standard.set($0, forKey: joystickEnabledKey)
                 settings.reload()
             }))
-            VStack(alignment: .leading) {
-                LabeledContent("Size", value: "\(Int((settings.now.joystickSize / joystickPercentBase * 100).rounded()))%")
-                Slider(value: Binding(get: { settings.now.joystickSize }, set: {
-                    settings.now.joystickSize = $0
-                    UserDefaults.standard.set($0, forKey: joystickSizeKey)
-                }), in: joystickSizeRange, step: 4)
-                .accessibilityLabel("Joystick Size")
-            }
-            .disabled(!settings.now.joystickEnabled)
             Button("Reset Position") {
                 UserDefaults.standard.removeObject(forKey: joystickPositionKey)
             }
             .disabled(!settings.now.joystickEnabled)
         } footer: {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Drag the stick to move your character. Hold the ↔ handle for two seconds until its border fills, then drag to reposition. Lift to lock it again.")
-                Text("An invisible margin absorbs stray finger touches. The game needs controller support enabled. If the joystick shows !, turn it off and on. Size and position are saved on this device.")
+                Text("Drag the stick to move your character. To move the joystick, hold the ↔ handle on its ring for two seconds until its outline fills, then drag it. Lift to drop it there.")
+                Text("An invisible margin absorbs stray finger touches. The game needs controller support enabled. If the joystick shows !, turn it off and on. Its size is under Controls; size and position are saved on this device.")
             }
         }
     }
 
-    @ViewBuilder private var keyboard: some View {
+    // R and the keyboard buttons, one list: they're the same kind of square, sized together and moved the
+    // same way (SPMoveHold, spthumb.m).
+    @ViewBuilder private var buttons: some View {
         Section {
+            Toggle("R (Right-click)", isOn: Binding(get: { settings.now.thumbEnabled }, set: {
+                UserDefaults.standard.set($0, forKey: thumbEnabledKey)
+                settings.reload()
+            }))
             ForEach(keyboardButtons, id: \.name) { button in
                 Toggle(button.label, isOn: Binding(get: { settings.now.keyboardEnabled.contains(button.name) }, set: {
                     UserDefaults.standard.set($0, forKey: "sp_\(button.name)_enabled")
@@ -723,77 +779,23 @@ struct SettingsView: View {
             }
         } header: {
             Text("Show Buttons")
+        } footer: {
+            Text("To move any button, hold it with one finger, with no other finger on the screen, for two seconds until its outline fills, then drag it. Lift to drop it there. Button Size is under Controls.")
         }
         Section {
-            VStack(alignment: .leading) {
-                LabeledContent("Button Size", value: "\(Int((settings.now.keyboardSize / keyboardPercentBase * 100).rounded()))%")
-                Slider(value: Binding(get: { settings.now.keyboardSize }, set: {
-                    settings.now.keyboardSize = $0
-                    UserDefaults.standard.set($0, forKey: keyboardSizeKey)
-                }), in: keyboardSizeRange, step: 2)
-                .accessibilityLabel("Keyboard Button Size")
-            }
-            .disabled(settings.now.keyboardEnabled.isEmpty)
-            Button("Reset Keyboard Button Positions") {
+            Button("Reset Button Positions") {
+                UserDefaults.standard.removeObject(forKey: thumbPositionKey)
                 for button in keyboardButtons { UserDefaults.standard.removeObject(forKey: "sp_\(button.name)_position") }
             }
-        } header: {
-            Text("Layout")
+            .disabled(shownButtons == 0)
         } footer: {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Hold Ctrl, Shift, or Alt while using a finger, Apple Pencil, R, or another key. Drag a modifier square to move it.")
-                Text("Space works like the modifiers: hold to press it, drag the square to move it.")
-                Text("Tap ESC to press Esc: it closes windows and clears your target first, then opens the game menu. Tap Layout to open the touch-bar layout editor (/sptouch, Forever only). Dragging either one moves it without opening anything. Size and positions are saved on this device.")
-                Text("Tap Chat for the on-screen keyboard: Chat sends a message or /command, Type types into the game text box you tapped first, and Paste pastes the clipboard into it. The row underneath points the line at a channel (/p, /g, and more), runs common commands like /sit at once, and adds phrases like gg to the line.")
-                Text("Scroll Wheel: drag a finger up on it to scroll up, down to scroll down, like a mouse wheel. Scrolls go where you last tapped: the camera zooms when that was the world, and OpenMap's map zooms when it was the map. Rest a finger on it for a moment, then drag, to move it.")
-                Text("Camera zoom is also a slider under the minimap, from the touch-bar layout editor (Forever).")
+                Text("R: hold it while tapping or dragging with a finger or Apple Pencil to right-click. The right button stays held until that touch lifts, even if you release R first.")
+                Text("Ctrl, Shift, Alt, Tab, and Space: hold to press the key, as on a keyboard, while using a finger, Apple Pencil, R, or another button. Tab does whatever Tab is bound to.")
+                Text("ESC presses Esc: it closes windows and clears your target first, then opens the game menu. Layout opens the touch-bar layout editor (/sptouch, Forever only).")
+                Text("Chat opens the on-screen keyboard: Chat sends a message or /command, Type types into the game text box you tapped first, Paste pastes the clipboard into it, and Clear empties that box. The row underneath points the line at a channel (/p, /g, and more), runs common commands like /sit at once, and adds phrases like gg to the line.")
+                Text("Scroll Wheel: drag a finger up on it to scroll up, down to scroll down, like a mouse wheel. Scrolls go where you last tapped: the camera zooms when that was the world, and OpenMap's map zooms when it was the map. Camera zoom is also a slider under the minimap, from the touch-bar layout editor (Forever).")
             }
-        }
-    }
-
-    // Finger chords (spevent.m): two fingers right-click, three middle-click, at one finger's spot.
-    @ViewBuilder private var touch: some View {
-        Section {
-            Toggle("Lock Controls", isOn: Binding(get: { settings.now.controlsLocked }, set: {
-                settings.now.controlsLocked = $0
-                UserDefaults.standard.set($0, forKey: controlsLockedKey)
-            }))
-        } footer: {
-            Text("R, the joystick, the keyboard keys, and the Scroll Wheel keep working but can't be moved, so a thumb that slides while holding one won't drag it away. Turn it off to rearrange them.")
-        }
-        Section {
-            Toggle("Show R Button", isOn: Binding(get: { settings.now.thumbEnabled }, set: {
-                UserDefaults.standard.set($0, forKey: thumbEnabledKey)
-                settings.reload()
-            }))
-            VStack(alignment: .leading) {
-                LabeledContent("Size", value: "\(Int((settings.now.thumbSize / thumbPercentBase * 100).rounded()))%")
-                Slider(value: Binding(get: { settings.now.thumbSize }, set: {
-                    settings.now.thumbSize = $0
-                    UserDefaults.standard.set($0, forKey: thumbSizeKey)
-                }), in: thumbSizeRange, step: 2)
-                .accessibilityLabel("Thumb Button Size")
-            }
-            .disabled(!settings.now.thumbEnabled)
-            Button("Reset Position") {
-                UserDefaults.standard.removeObject(forKey: thumbPositionKey)
-            }
-            .disabled(!settings.now.thumbEnabled)
-            .id("touch")
-        } footer: {
-            Text("Hold R while tapping or dragging with a finger or Apple Pencil to right-click. The right button stays held until that touch lifts, even if you release R first. Drag R to move it. Size and position are saved on this device.")
-        }
-        Section {
-            VStack(alignment: .leading) {
-                LabeledContent("Look Speed", value: String(format: "%g×", settings.now.lookSpeed))
-                Slider(value: Binding(get: { settings.now.lookSpeed }, set: {
-                    settings.now.lookSpeed = $0
-                    UserDefaults.standard.set($0, forKey: lookSpeedKey)
-                }), in: lookSpeedRange, step: 0.25)
-                .accessibilityLabel("Look Speed")
-            }
-        } footer: {
-            Text("How fast the camera turns when you drag a finger to look around. A mouse, trackpad, or Apple Pencil isn't affected.")
         }
     }
     #endif

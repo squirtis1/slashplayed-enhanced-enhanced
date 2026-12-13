@@ -91,9 +91,15 @@ static void sp_test_keyboard(SPInputView *view, SPThumbButton *thumb) {
     controlTouch = sp_test_touch(ctrl, initial); event = sp_test_event(@[controlTouch]);
     sp_test_send(controlTouch, UITouchPhaseBegan, event);
     controlTouch.at = CGPointMake(initial.x + 90, initial.y - 100);
+    sp_test_send(controlTouch, UITouchPhaseMoved, event);
+    sp_test_check(CGPointEqualToPoint(ctrl.center, initial) && ctrl.highlighted && sp_mod_flags != 0,
+                  @"An early drag doesn't move a modifier: it stays held, and moving takes the hold.");
+    [ctrl beginMove:(UITouch *)controlTouch];  // what the two-second hold does once it completes
+    sp_test_check(sp_mod_flags == 0, @"The hold's unlock lets go of the key.");
+    controlTouch.at = CGPointMake(initial.x + 180, initial.y - 200);
     sp_test_send(controlTouch, UITouchPhaseMoved, event); sp_test_send(controlTouch, UITouchPhaseEnded, event);
     sp_test_check(!CGPointEqualToPoint(ctrl.center, initial) && [defaults arrayForKey:@"sp_ctrl_position"].count == 2,
-                  @"Modifier squares drag like R and save their own position.");
+                  @"After the hold, modifier squares drag like R and save their own position.");
     CGPoint moved = ctrl.center;
     [view setNeedsLayout]; [view layoutIfNeeded];
     sp_test_check(CGPointEqualToPoint(ctrl.center, moved), @"Modifier layout restores its saved position.");
@@ -139,9 +145,17 @@ static void sp_test_keyboard_taps(SPInputView *view) {
     sp_test_send(tap, UITouchPhaseBegan, event);
     tap.at = CGPointMake(initial.x - 80, initial.y + 90);
     sp_test_send(tap, UITouchPhaseMoved, event); sp_test_send(tap, UITouchPhaseEnded, event);
+    sp_test_check(sp_events.count == 0 && CGPointEqualToPoint(menu.center, initial),
+                  @"A press that slides off Menu sends nothing and moves nothing.");
+    [sp_events removeAllObjects];
+    tap = sp_test_touch(menu, initial); event = sp_test_event(@[tap]);
+    sp_test_send(tap, UITouchPhaseBegan, event);
+    [menu beginMove:(UITouch *)tap];
+    tap.at = CGPointMake(initial.x - 80, initial.y + 90);
+    sp_test_send(tap, UITouchPhaseMoved, event); sp_test_send(tap, UITouchPhaseEnded, event);
     sp_test_check(sp_events.count == 0 && !CGPointEqualToPoint(menu.center, initial) &&
                   [defaults arrayForKey:@"sp_menu_position"].count == 2,
-                  @"Dragging Menu moves and saves it without sending Esc.");
+                  @"After the hold, dragging Menu moves and saves it without sending Esc.");
 
     [sp_events removeAllObjects];
     tap = sp_test_touch(layout, layout.center); event = sp_test_event(@[tap]);
@@ -160,11 +174,12 @@ static void sp_test_keyboard_taps(SPInputView *view) {
     SPTestTouch *drag = sp_test_touch(space, initial); event = sp_test_event(@[drag]);
     sp_test_send(drag, UITouchPhaseBegan, event);
     sp_test_check(sp_events.count == 1 && ((SPEvent *)sp_events.lastObject)->type == SPKeyDown, @"Space presses at once.");
+    [space beginMove:(UITouch *)drag];
     drag.at = CGPointMake(initial.x - 120, initial.y - 90);
     sp_test_send(drag, UITouchPhaseMoved, event); sp_test_send(drag, UITouchPhaseEnded, event);
     sp_test_check(!CGPointEqualToPoint(space.center, initial) && [defaults arrayForKey:@"sp_space_position"].count == 2 &&
                   ((SPEvent *)sp_events.lastObject)->type == SPKeyUp && !sp_repeat_key,
-                  @"Space drags like the modifiers, saves its spot, and releases on lift.");
+                  @"After the hold, Space drags like the modifiers, saves its spot, and is released.");
 
     [defaults setBool:YES forKey:@"sp_controls_locked"];
     [sp_events removeAllObjects];
