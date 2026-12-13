@@ -127,6 +127,9 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Changed
 
+- HealBot, RestedXP Guides, BetterSwingTimer, SpellActivationOverlay, ShieldBoard, Arcane Blast
+  Bar, and Right Click Mage Scrolls moved from Default to Added on the Addons page. They stay
+  installed, without downloading again, and keep any off switch you set.
 - Settings opens on its list (Controls, Display, Games, Account, About) instead of inside Controls.
 - Settings > Controls is reorganized: a Joystick page and a Buttons page (R and the keyboard buttons
   together, in one list), with what applies to all of them on Controls itself: Lock Controls,

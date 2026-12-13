@@ -189,7 +189,8 @@ the next launch. Saved settings and WoW's AddOns enable/disable choices are pres
 **Settings > Games > a game > Addons** has two sections that work the same way: **Default**, the addons
 that download this way, and **Added**, the ones you add. Each row shows where the addon comes from and its
 status. Switch one off, or swipe left to delete it, and its folder is removed at the next start (its saved
-settings stay); **Restore Deleted** brings deleted defaults back. **Added** installs other addons from
+settings stay); **Restore Deleted** brings deleted defaults back. HealBot, RestedXP Guides, BetterSwingTimer,
+SpellActivationOverlay, ShieldBoard, Arcane Blast Bar, and Right Click Mage Scrolls start in **Added**. **Added** installs other addons from
 CurseForge: tap **Download** on the addon, then the download button (a down
 arrow, toward the bottom right). When Safari asks whether to download the `.zip`, close that popup, press
 and hold **Try Again**, and copy its link. Paste it, and tap **Add Link**. A

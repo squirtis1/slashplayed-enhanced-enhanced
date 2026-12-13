@@ -1001,7 +1001,7 @@ struct AddonsView: View {
             Section {
                 ForEach(links.indices, id: \.self) { i in
                     let link = links[i]
-                    row(name: (link["names"] as? [String])?.joined(separator: ", ") ?? "New addon",
+                    row(name: link["label"] as? String ?? (link["names"] as? [String])?.joined(separator: ", ") ?? "New addon",
                         source: sp_addon_source(link["url"] as? String ?? ""),
                         status: (link["enabled"] as? Bool) == false ? "Off" : link["status"] as? String ?? "Downloads the next time the game starts",
                         on: Binding(get: { i < links.count && (links[i]["enabled"] as? Bool) != false }, set: { on in
@@ -1030,6 +1030,7 @@ struct AddonsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { DoneButton(settings: settings) }
         .onAppear {
+            sp_addon_links_seed(UserDefaults.standard, flavor)
             off = Set(UserDefaults.standard.stringArray(forKey: offKey) ?? [])
             deleted = Set(UserDefaults.standard.stringArray(forKey: deletedKey) ?? [])
             statuses = UserDefaults.standard.dictionary(forKey: "sp_addons_status_\(flavor)") as? [String: String] ?? [:]

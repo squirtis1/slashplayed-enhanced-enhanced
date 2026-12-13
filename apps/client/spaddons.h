@@ -16,11 +16,15 @@ NSArray<NSString *> *sp_addon_catalog(NSString *flavor);
 // Where an addon comes from, for Settings: "CurseForge", "GitHub", or the link's host; by URL, or by catalog label.
 NSString *sp_addon_source(NSString *url);
 NSString *sp_addon_catalog_source(NSString *label);
+// Once per game (sp_addon_links_seeded_<flavor>): the pinned addons that live in the Added list rather than Default
+// (HealBot, RestedXP Guides, ...), put there already pinned, off if they'd been switched off as Defaults and
+// left out if deleted. Settings and the launcher both call it, whichever comes first.
+void sp_addon_links_seed(NSUserDefaults *defaults, NSString *flavor);
 
 // A pasted link, checked: a CurseForge download (the curseforge.com download page's link, or forgecdn.net's file)
 // or a GitHub release's .zip, https only. nil, with what to tell the person, for anything else.
 NSURL *_Nullable sp_addon_link_url(NSString *text, NSString *_Nullable *_Nonnull problem);
-// One added link (url, and once installed sha256, names, file); enabled @NO when switched off, which removes
+// One added link (url, maybe a label, and once installed sha256, names, file); enabled @NO when switched off, which removes
 // what it installed and fetches nothing): the first time, fetched, its addon folders read
 // from the ZIP, and pinned to those bytes; then installed like the catalog's. Returns the link to save, with
 // `status` for Settings.

@@ -250,12 +250,40 @@ final class AddonDownloadTests: XCTestCase {
         XCTAssertTrue(lines.contains("Bagnon off"), lines)
         XCTAssertEqual(status["Bagnon"] as? String, "Off")
         XCTAssertEqual(sp_addon_catalog_source("Bagnon"), "CurseForge")
-        XCTAssertEqual(sp_addon_catalog_source("RestedXP Guides"), "GitHub")
+        XCTAssertEqual(sp_addon_source("https://github.com/RestedXP/RXPGuides/releases/download/v1/a.zip"), "GitHub")
+        XCTAssertFalse(catalog.contains("HealBot") || catalog.contains("RestedXP Guides"), "those live in Added now")
         // A link's folders skip the catalog's package of the same addon, switched on or not.
         let skipped = sp_default_addons_place(root.appending(path: "cache").path, root.appending(path: "game").path, "forever",
                                               Set(catalog.filter { $0 != "Bagnon" }), ["Bagnon"],
                                               { _, _, _ in XCTFail("nothing downloads"); return nil }, status)
         XCTAssertTrue(skipped.contains("Bagnon skipped, a link installs it"), skipped)
         XCTAssertEqual(status["Bagnon"] as? String, "Replaced by an added link")
+    }
+
+    func testMovedAddonsAreSeededIntoAddedOnce() throws {
+        let suite = "sp-addon-seed-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // Choices made while they were Defaults carry over: HealBot was off, ShieldBoard deleted.
+        defaults.set(["HealBot"], forKey: "sp_addons_off_forever")
+        defaults.set(["ShieldBoard"], forKey: "sp_addons_deleted_forever")
+        sp_addon_links_seed(defaults, "forever")
+        let links = try XCTUnwrap(defaults.array(forKey: "sp_addon_links_forever") as? [[String: Any]])
+        let labels = links.compactMap { $0["label"] as? String }
+        XCTAssertEqual(Set(labels), ["HealBot", "RestedXP Guides", "BetterSwingTimer", "SpellActivationOverlay",
+                                     "Arcane Blast Bar", "Right Click Mage Scrolls"])
+        let healbot = try XCTUnwrap(links.first { $0["label"] as? String == "HealBot" })
+        XCTAssertEqual(healbot["enabled"] as? Bool, false)
+        XCTAssertEqual((healbot["sha256"] as? String)?.count, 64, "seeded already pinned")
+        var why: NSString?
+        for link in links { XCTAssertNotNil(sp_addon_link_url(link["url"] as! String, &why), "\(link)") }
+        // Once: a seeded link the person deletes doesn't come back.
+        defaults.set(Array(links.dropFirst()), forKey: "sp_addon_links_forever")
+        sp_addon_links_seed(defaults, "forever")
+        XCTAssertEqual(defaults.array(forKey: "sp_addon_links_forever")?.count, links.count - 1)
+        // Retail gets only the ones whose TOCs list it.
+        sp_addon_links_seed(defaults, "retail")
+        let retail = (defaults.array(forKey: "sp_addon_links_retail") as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
+        XCTAssertEqual(Set(retail), ["HealBot", "RestedXP Guides"])
     }
 }

@@ -236,8 +236,9 @@ BOOL sp_addon_download(NSString *cache, NSString *game, NSURL *url, NSString *sh
 }
 
 // The default addons, each pinned to one publisher file by URL and SHA-256 (keep the two together when
-// updating a pin), for the flavors its own TOCs list. Checked 2026-12-06: every TOC here lists Forever's
-// 16001; the five-flavor ones list Classic Era's 11509, Anniversary's 20506, MoP Classic's 50504, and
+// updating a pin), for the flavors its own TOCs list. `added` ones aren't Defaults: they're put in the Added
+// list once instead (sp_addon_links_seed), already pinned, where they can be switched off or deleted like any
+// link. Checked 2026-12-06: every TOC here lists Forever's 16001; the five-flavor ones list Classic Era's 11509, Anniversary's 20506, MoP Classic's 50504, and
 // Retail's 120105 too.
 static NSArray<NSDictionary *> *sp_default_addons(void) {
     NSArray *five = @[@"classic_era", @"anniversary", @"classic", @"retail", @"forever"];
@@ -253,12 +254,12 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
           @"sha256": @"32069dccc7d69e2398a1f601a7f45b90d20fee93b4fc16e2637757851e42853d",
           @"names": @[@"Auctionator"], @"flavors": five},
         // CurseForge file 9945198 (HealBot Continued 26.12.01).
-        @{@"label": @"HealBot", @"file": @"HealBot_26.12.01.zip",
+        @{@"added": @YES, @"label": @"HealBot", @"file": @"HealBot_26.12.01.zip",
           @"url": @"https://edge.forgecdn.net/files/9945/198/HealBot_26.12.01.zip",
           @"sha256": @"8f9ba23f6b503762bf0f20988ffb7e7b771f91343e62f196943ed22356e45f40",
           @"names": @[@"HealBot", @"HealBot_ExtraSkins", @"HealBot_Tips"], @"flavors": five},
         // RestedXP's own GitHub release (RestedXP/RXPGuides v4.11.42): the free addon and its free guides.
-        @{@"label": @"RestedXP Guides", @"file": @"RXPGuides-v4.11.42.zip",
+        @{@"added": @YES, @"label": @"RestedXP Guides", @"file": @"RXPGuides-v4.11.42.zip",
           @"url": @"https://github.com/RestedXP/RXPGuides/releases/download/v4.11.42/RXPGuides-v4.11.42.zip",
           @"sha256": @"13a80aba7edcbaa7252477f4f9fc07f52bee8649b996bb8cf115cefb82c3376d",
           @"names": @[@"RXPGuides"], @"flavors": five},
@@ -278,7 +279,7 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
         // CurseForge file 10116096 (BetterSwingTimer v0.1.30-forever, by MrGank): Forever only, a
         // visual layer over Forever's native swing timer. All rights reserved, so each device fetches
         // the author's file from CurseForge.
-        @{@"label": @"BetterSwingTimer", @"file": @"BetterSwingTimer-v0.1.30-forever.zip",
+        @{@"added": @YES, @"label": @"BetterSwingTimer", @"file": @"BetterSwingTimer-v0.1.30-forever.zip",
           @"url": @"https://edge.forgecdn.net/files/10116/96/BetterSwingTimer-v0.1.30-forever.zip",
           @"sha256": @"017713682e3efa1e9bcc7fd854ce78cdc0513a9517c91dc38468806120686c25",
           @"names": @[@"BetterSwingTimer"], @"flavors": @[@"forever"]},
@@ -291,24 +292,24 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
           @"names": @[@"HideQuestTracker"], @"flavors": @[@"forever"]},
         // CurseForge file 10171712 (SpellActivationOverlay 3.1.4, Forever build, by Ennvina, MIT):
         // proc alerts around the character, like later expansions' spell activation overlays.
-        @{@"label": @"SpellActivationOverlay", @"file": @"SpellActivationOverlay-3.1.4-forever.zip",
+        @{@"added": @YES, @"label": @"SpellActivationOverlay", @"file": @"SpellActivationOverlay-3.1.4-forever.zip",
           @"url": @"https://edge.forgecdn.net/files/10171/712/SpellActivationOverlay-3.1.4-forever.zip",
           @"sha256": @"c86c33fe2617366b17071df40b198f53b479309399e4807529a36d76a8a2e3a0",
           @"names": @[@"SpellActivationOverlay"], @"flavors": @[@"forever"]},
         // CurseForge file 10087502 (ShieldBoard 1.6.2, by Billie_Jeanne, MIT): Forever only; /sboard.
-        @{@"label": @"ShieldBoard", @"file": @"ShieldBoard-1.6.2.zip",
+        @{@"added": @YES, @"label": @"ShieldBoard", @"file": @"ShieldBoard-1.6.2.zip",
           @"url": @"https://edge.forgecdn.net/files/10087/502/ShieldBoard-1.6.2.zip",
           @"sha256": @"b838870fde9aa79595699c62fec7022f4030a9c9352b77598270d033e7e3f65a",
           @"names": @[@"ShieldBoard"], @"flavors": @[@"forever"]},
         // CurseForge file 9791446 (Arcane Blast Bar 1.1, by Zixlar): Forever only; /abb. All rights
         // reserved, so each device fetches the author's file from CurseForge.
-        @{@"label": @"Arcane Blast Bar", @"file": @"ArcaneBlastBar-1.1.zip",
+        @{@"added": @YES, @"label": @"Arcane Blast Bar", @"file": @"ArcaneBlastBar-1.1.zip",
           @"url": @"https://edge.forgecdn.net/files/9791/446/ArcaneBlastBar-1.1.zip",
           @"sha256": @"56c50f8c4109633ccc531cd913dd8ab7d0ee4d0dd8c9b8e529de78ed3e762ff2",
           @"names": @[@"ArcaneBlastBar"], @"flavors": @[@"forever"]},
         // CurseForge file 9957885 (Right click mage scrolls 1.0.1, by prokn4h, MIT): Forever only;
         // right-click a mage scroll to comprehend it.
-        @{@"label": @"Right Click Mage Scrolls", @"file": @"RightClickMageScrolls-1.0.1.zip",
+        @{@"added": @YES, @"label": @"Right Click Mage Scrolls", @"file": @"RightClickMageScrolls-1.0.1.zip",
           @"url": @"https://edge.forgecdn.net/files/9957/885/RightClickMageScrolls-1.0.1.zip",
           @"sha256": @"dd915aa69cff80fe8af8f4016c239fce5ef6f770c1ec13fccaa78f33c3ec1559",
           @"names": @[@"RightClickMageScrolls"], @"flavors": @[@"forever"]},
@@ -350,7 +351,9 @@ static NSString *record_path(NSString *cache, NSString *game) {
 
 NSArray<NSString *> *sp_addon_catalog(NSString *flavor) {
     NSMutableOrderedSet<NSString *> *labels = [NSMutableOrderedSet orderedSet];
-    for (NSDictionary *a in sp_default_addons()) if ([a[@"flavors"] containsObject:flavor]) [labels addObject:a[@"label"]];
+    for (NSDictionary *a in sp_default_addons()) if ([a[@"flavors"] containsObject:flavor]) {
+        if (![a[@"added"] boolValue]) [labels addObject:a[@"label"]];
+    }
     return labels.array;
 }
 
@@ -364,6 +367,28 @@ NSString *sp_addon_source(NSString *url) {
 NSString *sp_addon_catalog_source(NSString *label) {
     for (NSDictionary *a in sp_default_addons()) if ([a[@"label"] isEqual:label]) return sp_addon_source(a[@"url"]);
     return @"";
+}
+
+void sp_addon_links_seed(NSUserDefaults *defaults, NSString *flavor) {
+    NSString *seededKey = [@"sp_addon_links_seeded_" stringByAppendingString:flavor];
+    if ([defaults boolForKey:seededKey]) return;
+    NSString *linksKey = [@"sp_addon_links_" stringByAppendingString:flavor];
+    NSMutableArray *links = [NSMutableArray arrayWithArray:[defaults arrayForKey:linksKey] ?: @[]];
+    NSMutableSet<NSString *> *urls = [NSMutableSet set];
+    for (NSDictionary *link in links) if ([link isKindOfClass:NSDictionary.class] && [link[@"url"] isKindOfClass:NSString.class]) [urls addObject:link[@"url"]];
+    // What the person chose about these while they were Defaults carries over: off stays off, deleted stays gone.
+    NSArray *off = [defaults arrayForKey:[@"sp_addons_off_" stringByAppendingString:flavor]] ?: @[];
+    NSArray *deleted = [defaults arrayForKey:[@"sp_addons_deleted_" stringByAppendingString:flavor]] ?: @[];
+    for (NSDictionary *a in sp_default_addons()) {
+        if (![a[@"added"] boolValue] || ![a[@"flavors"] containsObject:flavor] || [urls containsObject:a[@"url"]] ||
+            [deleted containsObject:a[@"label"]]) continue;
+        // Already pinned, under the file name it had as a Default, so its cache and record carry over and
+        // nothing downloads again.
+        [links addObject:@{@"label": a[@"label"], @"url": a[@"url"], @"sha256": a[@"sha256"], @"names": a[@"names"],
+                            @"file": a[@"file"], @"enabled": @(![off containsObject:a[@"label"]])}];
+    }
+    [defaults setObject:links forKey:linksKey];
+    [defaults setBool:YES forKey:seededKey];
 }
 
 BOOL sp_addon_uninstall(NSString *cache, NSString *game, NSArray<NSString *> *names, NSString **line) {
@@ -389,7 +414,7 @@ NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *fla
                                   NSSet<NSString *> *taken, SPFetch fetch, NSMutableDictionary<NSString *, NSString *> *status) {
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     for (NSDictionary *a in sp_default_addons()) {
-        if (![a[@"flavors"] containsObject:flavor]) continue;
+        if (![a[@"flavors"] containsObject:flavor] || [a[@"added"] boolValue]) continue;
         NSString *line = nil, *zip = [cache stringByAppendingPathComponent:a[@"file"]];
         // A link that installs the same folders wins: otherwise each launch would rewrite the other's files. First,
         // so switching this one off can't delete the folders the link just wrote.
@@ -498,9 +523,8 @@ NSDictionary *sp_addon_link_place(NSString *cache, NSString *game, NSDictionary 
     }
     NSString *file = [out[@"file"] isKindOfClass:NSString.class] && is_folder_name(out[@"file"])
         ? out[@"file"] : [NSString stringWithFormat:@"link-%@.zip", [sha substringToIndex:16]];
-    NSString *label = [names componentsJoinedByString:@", "];
+    NSString *label = [link[@"label"] isKindOfClass:NSString.class] ? link[@"label"] : [names componentsJoinedByString:@", "];
     BOOL ok = install_package(label, [cache stringByAppendingPathComponent:file], game, url, sha, names, fetch, line);
-    out[@"status"] = ok ? [@"Installed: " stringByAppendingString:label]
-                        : [NSString stringWithFormat:@"%@: not installed this start", label];
+    out[@"status"] = ok ? @"Installed" : @"Not installed this start; trying again next start";
     return out;
 }

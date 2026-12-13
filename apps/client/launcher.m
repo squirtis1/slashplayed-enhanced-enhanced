@@ -259,6 +259,7 @@ static void place_addons(NSString *flavor, void (^pump)(double)) {
     NSString *linksKey = [@"sp_addon_links_" stringByAppendingString:flavor];
     NSString *removedKey = [@"sp_addon_links_removed_" stringByAppendingString:flavor];
     SPFetch fetch = sp_cdn_session(pump, 8, nil);
+    sp_addon_links_seed(defaults, flavor);
     for (NSDictionary *gone in [defaults arrayForKey:removedKey]) {
         if (![gone isKindOfClass:NSDictionary.class] || ![gone[@"names"] isKindOfClass:NSArray.class] ||
             ![gone[@"file"] isKindOfClass:NSString.class] || [gone[@"file"] containsString:@"/"]) continue;
