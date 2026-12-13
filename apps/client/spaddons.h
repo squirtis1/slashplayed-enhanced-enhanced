@@ -6,16 +6,22 @@
 NS_ASSUME_NONNULL_BEGIN
 // The catalog: the pinned addons the flavor supports (Bagnon, Auctionator, Questie, ...), cached in `cache`: one
 // log line each, joined by newlines. Labels in `off` (Settings' switches) aren't installed, and what one's package
-// installed earlier is removed; one whose folders a link installs (`taken`) is skipped.
+// installed earlier is removed; one whose folders a link installs (`taken`) is skipped. `status` gets a line for
+// Settings per label (Installed, Off, ...).
 NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *flavor, NSSet<NSString *> *off,
-                                  NSSet<NSString *> *taken, SPFetch fetch);
+                                  NSSet<NSString *> *taken, SPFetch fetch,
+                                  NSMutableDictionary<NSString *, NSString *> *_Nullable status);
 // The catalog's labels for a flavor, in order: Settings' switches.
 NSArray<NSString *> *sp_addon_catalog(NSString *flavor);
+// Where an addon comes from, for Settings: "CurseForge", "GitHub", or the link's host; by URL, or by catalog label.
+NSString *sp_addon_source(NSString *url);
+NSString *sp_addon_catalog_source(NSString *label);
 
 // A pasted link, checked: a CurseForge download (the curseforge.com download page's link, or forgecdn.net's file)
 // or a GitHub release's .zip, https only. nil, with what to tell the person, for anything else.
 NSURL *_Nullable sp_addon_link_url(NSString *text, NSString *_Nullable *_Nonnull problem);
-// One added link (url, and once installed sha256, names, file): the first time, fetched, its addon folders read
+// One added link (url, and once installed sha256, names, file); enabled @NO when switched off, which removes
+// what it installed and fetches nothing): the first time, fetched, its addon folders read
 // from the ZIP, and pinned to those bytes; then installed like the catalog's. Returns the link to save, with
 // `status` for Settings.
 NSDictionary *sp_addon_link_place(NSString *cache, NSString *game, NSDictionary *link, SPFetch fetch,

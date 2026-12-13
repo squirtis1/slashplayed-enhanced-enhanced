@@ -354,6 +354,18 @@ NSArray<NSString *> *sp_addon_catalog(NSString *flavor) {
     return labels.array;
 }
 
+NSString *sp_addon_source(NSString *url) {
+    NSString *host = [NSURL URLWithString:[url stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]].host.lowercaseString;
+    if ([host hasSuffix:@"forgecdn.net"] || [host hasSuffix:@"curseforge.com"]) return @"CurseForge";
+    if ([host isEqual:@"github.com"]) return @"GitHub";
+    return host ?: @"";
+}
+
+NSString *sp_addon_catalog_source(NSString *label) {
+    for (NSDictionary *a in sp_default_addons()) if ([a[@"label"] isEqual:label]) return sp_addon_source(a[@"url"]);
+    return @"";
+}
+
 BOOL sp_addon_uninstall(NSString *cache, NSString *game, NSArray<NSString *> *names, NSString **line) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *root = [game stringByAppendingPathComponent:@"Interface/AddOns"];
@@ -374,7 +386,7 @@ BOOL sp_addon_uninstall(NSString *cache, NSString *game, NSArray<NSString *> *na
 }
 
 NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *flavor, NSSet<NSString *> *off,
-                                  NSSet<NSString *> *taken, SPFetch fetch) {
+                                  NSSet<NSString *> *taken, SPFetch fetch, NSMutableDictionary<NSString *, NSString *> *status) {
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     for (NSDictionary *a in sp_default_addons()) {
         if (![a[@"flavors"] containsObject:flavor]) continue;
@@ -383,6 +395,7 @@ NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *fla
         // so switching this one off can't delete the folders the link just wrote.
         if ([taken intersectsSet:[NSSet setWithArray:a[@"names"]]]) {
             [lines addObject:[NSString stringWithFormat:@"addons: %@ skipped, a link installs it", a[@"label"]]];
+            status[a[@"label"]] = @"Replaced by an added link";
             continue;
         }
         // Off in Settings: what this package installed (its record says so) is removed once, then nothing.
@@ -390,10 +403,13 @@ NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *fla
         if ([off containsObject:a[@"label"]]) {
             if ([NSFileManager.defaultManager fileExistsAtPath:record_path(zip, game)]) sp_addon_uninstall(zip, game, a[@"names"], &line);
             else line = [NSString stringWithFormat:@"addons: %@ off", a[@"label"]];
+            status[a[@"label"]] = @"Off";
             [lines addObject:line];
             continue;
         }
-        install_package(a[@"label"], zip, game, [NSURL URLWithString:a[@"url"]], a[@"sha256"], a[@"names"], fetch, &line);
+        BOOL ok = install_package(a[@"label"], zip, game, [NSURL URLWithString:a[@"url"]], a[@"sha256"], a[@"names"], fetch, &line);
+        // OpenMap's two packages share a label but never a game, so one status each.
+        status[a[@"label"]] = ok ? @"Installed" : @"Couldn't install; trying again next start";
         if (line) [lines addObject:line];
     }
     return lines.count ? [lines componentsJoinedByString:@"\n"] : @"addons: no default addons for this game";
@@ -442,6 +458,14 @@ NSDictionary *sp_addon_link_place(NSString *cache, NSString *game, NSDictionary 
     NSArray *names = link[@"names"];
     BOOL pinned = [sha isKindOfClass:NSString.class] && sha.length == 64 && [names isKindOfClass:NSArray.class] && [names count];
     for (id name in pinned ? names : @[]) if (!is_folder_name(name)) pinned = NO;
+    // Switched off in Settings: what it installed goes (once: the record says it's there), and nothing's fetched.
+    if ([link[@"enabled"] isEqual:@NO]) {
+        NSString *zip = pinned && is_folder_name(link[@"file"]) ? [cache stringByAppendingPathComponent:link[@"file"]] : nil;
+        if (zip && [NSFileManager.defaultManager fileExistsAtPath:record_path(zip, game)]) sp_addon_uninstall(zip, game, names, line);
+        else *line = [NSString stringWithFormat:@"addons: link off (%@)", url.host];
+        out[@"status"] = @"Off";
+        return out;
+    }
     if (!pinned) {
         // First launch since it was added: fetch it, read which addon folders it holds, and pin it from then on
         // to these bytes, as the catalog's are pinned; a later different file at the same link is refused

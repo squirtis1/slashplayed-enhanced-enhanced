@@ -180,6 +180,17 @@ final class AddonDownloadTests: XCTestCase {
         let again = placeLink(saved, data: Data("something else".utf8), requests: &requests)
         XCTAssertTrue((again.0["status"] as? String ?? "").hasPrefix("Installed"), again.1)
         XCTAssertEqual(requests, 1)
+        // Switched off: its folders go and nothing is fetched; back on, the cache puts them back.
+        var switched = again.0
+        switched["enabled"] = false
+        let offed = placeLink(switched, data: nil, requests: &requests)
+        XCTAssertEqual(offed.0["status"] as? String, "Off", offed.1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appending(path: "game/Interface/AddOns/Bagnon").path))
+        switched["enabled"] = true
+        let back = placeLink(switched, data: nil, requests: &requests)
+        XCTAssertTrue((back.0["status"] as? String ?? "").hasPrefix("Installed"), back.1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appending(path: "game/Interface/AddOns/Bagnon/safe.lua").path))
+        XCTAssertEqual(requests, 1)
         // Removed: its folders go, saved settings stay.
         let wtf = root.appending(path: "game/WTF/Account/Test/SavedVariables/Bagnon.lua")
         try FileManager.default.createDirectory(at: wtf.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -233,13 +244,18 @@ final class AddonDownloadTests: XCTestCase {
         let catalog = sp_addon_catalog("forever")
         XCTAssertTrue(catalog.contains("Bagnon") && catalog.contains("Questie"))
         XCTAssertFalse(sp_addon_catalog("retail").contains("Questie"), "Questie ships no Retail TOC")
+        let status = NSMutableDictionary()
         let lines = sp_default_addons_place(root.appending(path: "cache").path, root.appending(path: "game").path, "forever",
-                                            Set(catalog), [], { _, _, _ in XCTFail("nothing downloads"); return nil })
+                                            Set(catalog), [], { _, _, _ in XCTFail("nothing downloads"); return nil }, status)
         XCTAssertTrue(lines.contains("Bagnon off"), lines)
+        XCTAssertEqual(status["Bagnon"] as? String, "Off")
+        XCTAssertEqual(sp_addon_catalog_source("Bagnon"), "CurseForge")
+        XCTAssertEqual(sp_addon_catalog_source("RestedXP Guides"), "GitHub")
         // A link's folders skip the catalog's package of the same addon, switched on or not.
         let skipped = sp_default_addons_place(root.appending(path: "cache").path, root.appending(path: "game").path, "forever",
                                               Set(catalog.filter { $0 != "Bagnon" }), ["Bagnon"],
-                                              { _, _, _ in XCTFail("nothing downloads"); return nil })
+                                              { _, _, _ in XCTFail("nothing downloads"); return nil }, status)
         XCTAssertTrue(skipped.contains("Bagnon skipped, a link installs it"), skipped)
+        XCTAssertEqual(status["Bagnon"] as? String, "Replaced by an added link")
     }
 }

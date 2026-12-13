@@ -178,9 +178,11 @@ adjust scale and columns. The download includes BagBrother and the bank and conf
 It is cached for later launches, including offline; a failed download lets you play and retries on
 the next launch. Saved settings and WoW's AddOns enable/disable choices are preserved.
 
-**Settings > Games > a game > Addons** lists the addons that download this way: switch any off to stop
-it and remove its folder at the next start (its saved settings stay). Below them, **Added from Links**
-installs other addons from CurseForge: tap **Download** on the addon, then the download button (a down
+**Settings > Games > a game > Addons** has two sections that work the same way: **Default**, the addons
+that download this way, and **Added**, the ones you add. Each row shows where the addon comes from and its
+status. Switch one off, or swipe left to delete it, and its folder is removed at the next start (its saved
+settings stay); **Restore Deleted** brings deleted defaults back. **Added** installs other addons from
+CurseForge: tap **Download** on the addon, then the download button (a down
 arrow, toward the bottom right). When Safari asks whether to download the `.zip`, close that popup, press
 and hold **Try Again**, and copy its link. Paste it, and tap **Add Link**. A
 forgecdn.net file link or a GitHub release's `.zip` works too. It downloads the next time you start the

@@ -8,10 +8,10 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Added
 
-- An Addons page for each game (Settings > Games > a game > Addons): switch any of the addons
-  Slashplayed downloads on or off, and add others from a CurseForge download link (or a GitHub
-  release's ZIP). Added addons download the next time the game starts, and removing one removes its
-  folder.
+- An Addons page for each game (Settings > Games > a game > Addons), in two matching sections:
+  Default, the addons Slashplayed downloads, and Added, others you add from a CurseForge download
+  link (or a GitHub release's ZIP). Any addon in either can be switched off or deleted, which removes
+  its folder at the next start; deleted defaults can be restored.
 - An Opacity slider for the joystick and every on-screen button (Settings > Controls): below 100%
   fades them so more of the game shows, above 100% (up to 200%) makes them easier to see. A pressed
   button always shows solid.

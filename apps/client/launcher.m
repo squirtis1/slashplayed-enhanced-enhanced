@@ -249,7 +249,8 @@ static void default_render_scale(NSString *flavor) {
 // The downloaded addons (spaddons.m), from Settings > Games > a game > Addons: links removed there first
 // (sp_addon_links_removed_<flavor>: their folders go), then each added link (sp_addon_links_<flavor>), pinned
 // on its first download and saved back with a status Settings shows, then the catalog, minus the labels
-// switched off (sp_addons_off_<flavor>) and any whose folders a link installs. The cached ZIPs also repair
+// switched off (sp_addons_off_<flavor>) or deleted (sp_addons_deleted_<flavor>) and any whose folders a link
+// installs, each one's status saved for Settings (sp_addons_status_<flavor>). The cached ZIPs also repair
 // missing files offline, and a failed download never prevents starting the game.
 static void place_addons(NSString *flavor, void (^pump)(double)) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -273,12 +274,16 @@ static void place_addons(NSString *flavor, void (^pump)(double)) {
         NSString *line = nil;
         NSDictionary *placed = sp_addon_link_place(cache, game, link, fetch, &line);
         say(line);
-        if ([placed[@"names"] isKindOfClass:NSArray.class]) [taken addObjectsFromArray:placed[@"names"]];
+        if (![placed[@"enabled"] isEqual:@NO] && [placed[@"names"] isKindOfClass:NSArray.class]) [taken addObjectsFromArray:placed[@"names"]];
         [links addObject:placed];
     }
     if (links.count) [defaults setObject:links forKey:linksKey];
-    NSArray *off = [defaults arrayForKey:[@"sp_addons_off_" stringByAppendingString:flavor]];
-    NSString *lines = sp_default_addons_place(cache, game, flavor, [NSSet setWithArray:off ?: @[]], taken, fetch);
+    // Deleted defaults (sp_addons_deleted_<flavor>, hidden in Settings until restored) are off too.
+    NSMutableSet *off = [NSMutableSet setWithArray:[defaults arrayForKey:[@"sp_addons_off_" stringByAppendingString:flavor]] ?: @[]];
+    [off addObjectsFromArray:[defaults arrayForKey:[@"sp_addons_deleted_" stringByAppendingString:flavor]] ?: @[]];
+    NSMutableDictionary *status = [NSMutableDictionary dictionary];
+    NSString *lines = sp_default_addons_place(cache, game, flavor, off, taken, fetch, status);
+    [defaults setObject:status forKey:[@"sp_addons_status_" stringByAppendingString:flavor]];
     for (NSString *line in [lines componentsSeparatedByString:@"\n"]) say(line);
 }
 

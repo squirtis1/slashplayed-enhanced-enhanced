@@ -886,47 +886,72 @@ struct SettingsView: View {
     }
 }
 
-// A game's downloaded addons: the pinned catalog's switches, and links the person adds. Nothing downloads
-// here: the launcher reads these keys when the game next starts (launcher.m's place_addons) and writes
-// each link's status back. sp_addons_off_<flavor> holds the switched-off labels; sp_addon_links_<flavor>
-// the links (url, then sha256, names, file, and status once tried); sp_addon_links_removed_<flavor> what a
-// removed link installed, for the next start to delete.
+// A game's downloaded addons, in two sections that look and work alike: Default (the pinned catalog) and
+// Added (links the person pastes). Each row has the addon's name, where it comes from and its status, a
+// switch, and swipe to delete. Nothing downloads here: the launcher reads these keys when the game next
+// starts (launcher.m's place_addons) and writes statuses back. sp_addons_off_<flavor> holds the switched-off
+// Default labels, sp_addons_deleted_<flavor> the deleted ones (hidden, and off, until Restore), and
+// sp_addons_status_<flavor> their last status; sp_addon_links_<flavor> the links (url and enabled, then
+// sha256, names, file, and status once tried); sp_addon_links_removed_<flavor> what a deleted link
+// installed, for the next start to remove.
 struct AddonsView: View {
     let settings: Settings
     let flavor: String
     @State private var off: Set<String> = []
+    @State private var deleted: Set<String> = []
+    @State private var statuses: [String: String] = [:]
     @State private var links: [[String: Any]] = []
     @State private var draft = ""
     @State private var problem: String?
 
     private var offKey: String { "sp_addons_off_\(flavor)" }
+    private var deletedKey: String { "sp_addons_deleted_\(flavor)" }
     private var linksKey: String { "sp_addon_links_\(flavor)" }
     private var removedKey: String { "sp_addon_links_removed_\(flavor)" }
+    private var defaults: [String] { sp_addon_catalog(flavor).filter { !deleted.contains($0) } }
 
     var body: some View {
         List {
             Section {
-                let catalog = sp_addon_catalog(flavor)
-                if catalog.isEmpty { Text("None for this game").foregroundStyle(.secondary) }
-                ForEach(catalog, id: \.self) { label in
-                    Toggle(label, isOn: Binding(get: { !off.contains(label) }, set: { on in
-                        if on { off.remove(label) } else { off.insert(label) }
+                if defaults.isEmpty { Text("None").foregroundStyle(.secondary) }
+                ForEach(defaults, id: \.self) { label in
+                    row(name: label, source: sp_addon_catalog_source(label),
+                        status: off.contains(label) ? "Off" : statuses[label] ?? "Downloads the next time the game starts",
+                        on: Binding(get: { !off.contains(label) }, set: { on in
+                            if on { off.remove(label) } else { off.insert(label) }
+                            UserDefaults.standard.set(off.sorted(), forKey: offKey)
+                        }))
+                }
+                .onDelete { at in
+                    let shown = defaults
+                    for i in at { deleted.insert(shown[i]) }
+                    UserDefaults.standard.set(deleted.sorted(), forKey: deletedKey)
+                }
+                if !deleted.isEmpty {
+                    Button("Restore Deleted (\(deleted.count))") {
+                        off.subtract(deleted)
+                        deleted = []
                         UserDefaults.standard.set(off.sorted(), forKey: offKey)
-                    }))
+                        UserDefaults.standard.removeObject(forKey: deletedKey)
+                    }
                 }
             } header: {
-                Text("Recommended")
+                Text("Default")
             } footer: {
-                Text("Each downloads from its publisher the next time \(sp_flavor_name(flavor)) starts. Turning one off removes its folder then; its saved settings are kept. Turn addons on or off per character in the game’s AddOns list.")
+                Text("The addons Slashplayed downloads for \(sp_flavor_name(flavor)). Turn one off, or swipe left to delete it, and its folder is removed the next time the game starts; its saved settings are kept. Restore Deleted brings deleted ones back.")
             }
             Section {
                 ForEach(links.indices, id: \.self) { i in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text((links[i]["names"] as? [String])?.joined(separator: ", ") ?? "Not downloaded yet")
-                        Text(links[i]["url"] as? String ?? "").font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        Text(links[i]["status"] as? String ?? "Downloads the next time the game starts")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
+                    let link = links[i]
+                    row(name: (link["names"] as? [String])?.joined(separator: ", ") ?? "New addon",
+                        source: sp_addon_source(link["url"] as? String ?? ""),
+                        status: (link["enabled"] as? Bool) == false ? "Off" : link["status"] as? String ?? "Downloads the next time the game starts",
+                        on: Binding(get: { i < links.count && (links[i]["enabled"] as? Bool) != false }, set: { on in
+                            // Bounds-checked: a swiped-away row's binding can still be read once.
+                            guard i < links.count else { return }
+                            links[i]["enabled"] = on
+                            UserDefaults.standard.set(links, forKey: linksKey)
+                        }))
                 }
                 .onDelete(perform: remove)
                 TextField("Paste a download link", text: $draft)
@@ -937,9 +962,9 @@ struct AddonsView: View {
                 Button("Add Link", action: add).disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
                 if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
             } header: {
-                Text("Added from Links")
+                Text("Added")
             } footer: {
-                Text("On CurseForge, tap Download on the addon, then the download button (a down arrow, toward the bottom right). When Safari asks whether to download the .zip, close that popup, then press and hold Try Again and copy its link. A forgecdn.net file link or a GitHub release’s .zip works too. Each top folder in the ZIP must be an addon with its own .toc. The first download is kept: to update, delete the link (swipe left) and add the new file’s. A link installing the same addon as a Recommended one replaces it.")
+                Text("On CurseForge, tap Download on the addon, then the download button (a down arrow, toward the bottom right). When Safari asks whether to download the .zip, close that popup, then press and hold Try Again and copy its link. A forgecdn.net file link or a GitHub release’s .zip works too. Each top folder in the ZIP must be an addon with its own .toc. The first download is kept: to update, delete the link (swipe left) and add the new file’s. An added addon that’s also a Default replaces it.")
             }
         }
         .listStyle(.insetGrouped)
@@ -948,7 +973,20 @@ struct AddonsView: View {
         .toolbar { DoneButton(settings: settings) }
         .onAppear {
             off = Set(UserDefaults.standard.stringArray(forKey: offKey) ?? [])
+            deleted = Set(UserDefaults.standard.stringArray(forKey: deletedKey) ?? [])
+            statuses = UserDefaults.standard.dictionary(forKey: "sp_addons_status_\(flavor)") as? [String: String] ?? [:]
             links = (UserDefaults.standard.array(forKey: linksKey) as? [[String: Any]]) ?? []
+        }
+    }
+
+    // One addon, the same in both sections: its name, then where it's from and its status, and its switch.
+    private func row(name: String, source: String, status: String, on: Binding<Bool>) -> some View {
+        Toggle(isOn: on) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                Text([source, status].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -956,7 +994,7 @@ struct AddonsView: View {
         var why: NSString?
         guard let url = sp_addon_link_url(draft, &why) else { problem = why as String?; return }
         if links.contains(where: { ($0["url"] as? String) == url.absoluteString }) { problem = "That link is already added."; return }
-        links.append(["url": url.absoluteString])
+        links.append(["url": url.absoluteString, "enabled": true])
         UserDefaults.standard.set(links, forKey: linksKey)
         draft = ""
         problem = nil
