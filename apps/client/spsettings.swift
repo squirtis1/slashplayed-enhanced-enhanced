@@ -927,7 +927,7 @@ struct AddonsView: View {
             } header: {
                 Text("Added from Links")
             } footer: {
-                Text("On CurseForge, open the addon’s Files tab, pick a file for this game, tap Download, and copy the “click here” link on the download page. A forgecdn.net file link or a GitHub release’s .zip works too. Each top folder in the ZIP must be an addon with its own .toc. The first download is kept: to update, delete the link (swipe left) and add the new file’s. A link installing the same addon as a Recommended one replaces it.")
+                Text("On CurseForge, tap Download on the addon, then the download button (a down arrow, toward the bottom right). When Safari asks whether to download the .zip, close that popup, then press and hold Try Again and copy its link. A forgecdn.net file link or a GitHub release’s .zip works too. Each top folder in the ZIP must be an addon with its own .toc. The first download is kept: to update, delete the link (swipe left) and add the new file’s. A link installing the same addon as a Recommended one replaces it.")
             }
         }
         .listStyle(.insetGrouped)

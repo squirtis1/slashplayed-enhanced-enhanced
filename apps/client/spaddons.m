@@ -401,7 +401,7 @@ NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *fla
 
 // ---- addons added by link
 
-// Where a pasted link may point: CurseForge's file servers, the "click here" download link on a
+// Where a pasted link may point: CurseForge's file servers, the download link behind Try Again (or "click here") on a
 // curseforge.com file's download page (it redirects to those servers: the website, not CurseForge's
 // keyed developer API), or a GitHub release's asset. HTTPS only.
 NSURL *sp_addon_link_url(NSString *text, NSString **problem) {
@@ -421,7 +421,7 @@ NSURL *sp_addon_link_url(NSString *text, NSString **problem) {
               ([host isEqual:@"github.com"] && [github numberOfMatchesInString:path options:0 range:all]);
     if (!ok) {
         *problem = [host hasSuffix:@"curseforge.com"]
-            ? @"That's a CurseForge page, not its download. On the file's download page, copy the \"click here\" link."
+            ? @"That's a CurseForge page, not its download. Tap Download, then the down-arrow button; close Safari's download popup, and press and hold Try Again to copy its link."
             : @"Use a CurseForge download link (www.curseforge.com/api/v1/mods/…/download or edge.forgecdn.net/files/…) or a GitHub release's .zip.";
         return nil;
     }
