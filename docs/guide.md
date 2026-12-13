@@ -62,6 +62,14 @@ settings that apply to all of them:
   until you move it, then keeps its own size. **Match Button Size** puts it back.
 - **Touch Gestures**: Click With and Look Speed.
 
+### Chat
+
+**Settings > Controls > Chat** saves your own entries for the chat bar's quick row (the **Chat** button
+opens the bar). They show first, after the channels. One starting with `/` runs as soon as you tap it,
+like `/sit` or `/cast Hearthstone`; anything else is added to the line, so you can point it at a channel
+first. Swipe left to delete one, or touch and hold, then drag, to reorder. Up to 50, each up to a chat
+line's 255 characters.
+
 ### Buttons
 
 In **Settings > Controls > Buttons**, turn **R (Right-click)**, **Ctrl**, **Shift**, **Alt**, **Tab**,

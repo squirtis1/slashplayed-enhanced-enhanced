@@ -79,10 +79,21 @@ static void sp_chat_clear(void) {
 // The quick row under the bar. A /command runs at once (emotes, /roll, /afk); a phrase goes into the
 // field, after anything already typed, so it can follow /p, /g, or /w Name before Chat sends it,
 // rather than landing in whichever channel the game last used.
+// The person's own entries come first (Settings > Controls > Chat, sp_chat_custom, read when the bar is built):
+// trimmed, one line, at most a chat line's 255 characters and 50 entries, and a built-in they repeat isn't shown twice.
 static NSArray<NSString *> *sp_chat_quick_items(void) {
-    return @[@"/sit", @"/sleep", @"/dance", @"/wave", @"/bow", @"/cheer", @"/lol", @"/thank", @"/roll", @"/afk", @"/hqt",
+    NSMutableOrderedSet<NSString *> *items = [NSMutableOrderedSet orderedSet];
+    for (id saved in [NSUserDefaults.standardUserDefaults arrayForKey:@"sp_chat_custom"]) {
+        if (![saved isKindOfClass:NSString.class]) continue;
+        NSString *item = [saved stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!item.length || item.length > 255 || [item rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) continue;
+        [items addObject:item];
+        if (items.count == 50) break;
+    }
+    [items addObjectsFromArray:@[@"/sit", @"/sleep", @"/dance", @"/wave", @"/bow", @"/cheer", @"/lol", @"/thank", @"/roll", @"/afk", @"/hqt",
              @"lol", @"gg", @"ty", @"np", @"gl", @"gei", @"brb", @"omw", @"inv", @"inv pls", @"lfg", @"dps", @"tank",
-             @"heals"];
+             @"heals"]];
+    return items.array;
 }
 // The row starts with the channels: a tap puts that channel's command at the front of the line, in place
 // of any channel already there, so the line goes where it's pointed rather than to the last channel used.
@@ -166,8 +177,10 @@ static const CGFloat sp_chat_row = 46, sp_chat_chip = 30, sp_chat_gap = 6;
         chip.layer.cornerRadius = 8;
         chip.accessibilityIdentifier = identifier;
         [chip addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+        // A long saved entry is shown cut short (a tap still sends all of it), so one chip can't outgrow the row.
+        chip.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         CGFloat w = ceil([title sizeWithAttributes:@{NSFontAttributeName: chipFont}].width) + 22;
-        chip.frame = CGRectMake(0, 0, MAX(w, 44), sp_chat_chip);
+        chip.frame = CGRectMake(0, 0, MIN(MAX(w, 44), 240), sp_chat_chip);
         [self->_quick addSubview:chip];
         [self->_chips addObject:chip];
     };

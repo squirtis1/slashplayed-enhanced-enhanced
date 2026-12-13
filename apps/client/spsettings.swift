@@ -62,6 +62,10 @@ private let keyboardSizeRange = 22.0...152.0  // 29% to 200%: down to half the d
 // Match Button Size removes it again.
 private let wheelSizeKey = "sp_wheel_size"
 // spevent.m multiplies a finger's mouselook drag by this; 2 (double the original speed) when unset.
+// The chat bar's own quick picks (spchat.m reads them when it's built): a /command runs on a tap, a phrase joins the
+// line. WoW's chat line holds 255 characters.
+private let chatCustomKey = "sp_chat_custom"
+private let chatCustomMax = 50, chatEntryMax = 255
 private let lookSpeedKey = "sp_look_speed"
 private let lookSpeedDefault = 2.0
 private let lookSpeedRange = 0.5...8.0
@@ -131,7 +135,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 }
 
 enum Page: Hashable {
-    case joystick, buttons, game(String), addons(String), gameUpdates, acknowledgements, license(License)
+    case joystick, buttons, chat, game(String), addons(String), gameUpdates, acknowledgements, license(License)
 }
 
 // The confirmations, each with Cancel as its default.
@@ -167,6 +171,7 @@ struct Snapshot {
     var keyboardSize = keyboardDefaultSize
     var wheelSize: Double?  // nil: the wheel matches Button Size
     var lookSpeed = lookSpeedDefault
+    var chatCustom: [String] = []
     var perfOverlay = true
     var highFrameRate = false
     var controlsLocked = false
@@ -222,6 +227,7 @@ final class Settings: ObservableObject {
         }
         let lookSpeed = (UserDefaults.standard.object(forKey: lookSpeedKey) as? NSNumber)?.doubleValue ?? lookSpeedDefault
         s.lookSpeed = lookSpeed.isFinite ? min(lookSpeedRange.upperBound, max(lookSpeedRange.lowerBound, lookSpeed)) : lookSpeedDefault
+        s.chatCustom = UserDefaults.standard.stringArray(forKey: chatCustomKey) ?? []
         s.perfOverlay = UserDefaults.standard.object(forKey: perfOverlayKey) as? Bool ?? true
         s.highFrameRate = UserDefaults.standard.object(forKey: highFrameRateKey) as? Bool
             ?? (UIDevice.current.userInterfaceIdiom != .phone)
@@ -325,6 +331,7 @@ final class Settings: ObservableObject {
             "controls": { self.push(.controls) },
             "joystick": { self.push(.controls, [.joystick]) },
             "buttons": { self.push(.controls, [.buttons]) },
+            "chat": { self.push(.controls, [.chat]) },
             "right-click": { self.push(.controls, [.buttons]) },
             "keyboard": { self.push(.controls, [.buttons]) },
             "account": { self.push(.account) },
@@ -388,6 +395,8 @@ private struct DoneButton: ToolbarContent {
 struct SettingsView: View {
     @ObservedObject var settings: Settings
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var chatDraft = ""
+    @State private var chatProblem: String?
     @State private var columns: NavigationSplitViewVisibility = .all
 
     var body: some View {
@@ -483,6 +492,7 @@ struct SettingsView: View {
         switch page {
         case .joystick: "Joystick"
         case .buttons: "Buttons"
+        case .chat: "Chat"
         case .game(let flavor): sp_flavor_name(flavor)
         case .addons: "Addons"
         case .gameUpdates: "Game Updates"
@@ -496,6 +506,7 @@ struct SettingsView: View {
         #if !os(visionOS)
         case .joystick: joystick
         case .buttons: buttons
+        case .chat: chat
         #endif
         case .game(let flavor):
             if let selected = settings.now.games.first(where: { $0.flavor == flavor }) { game(selected) }
@@ -512,6 +523,7 @@ struct SettingsView: View {
             Section {
                 controlLink("Joystick", icon: "circle.circle", page: .joystick, value: settings.now.joystickEnabled ? "On" : "Off")
                 controlLink("Buttons", icon: "square.grid.2x2", page: .buttons, value: "\(shownButtons) shown")
+                controlLink("Chat", icon: "bubble.left", page: .chat, value: "\(settings.now.chatCustom.count) saved")
             } header: {
                 Text("On-screen Controls")
             }
@@ -803,6 +815,52 @@ struct SettingsView: View {
                 Text("An invisible margin absorbs stray finger touches. The game needs controller support enabled. If the joystick shows !, turn it off and on. Its size is under Controls; size and position are saved on this device.")
             }
         }
+    }
+
+    // Chat: the person's own entries for the chat bar's quick row, saved in order (sp_chat_custom).
+    @ViewBuilder private var chat: some View {
+        Section {
+            if settings.now.chatCustom.isEmpty { Text("No saved entries yet").foregroundStyle(.secondary) }
+            ForEach(settings.now.chatCustom, id: \.self) { item in
+                Label(item, systemImage: item.hasPrefix("/") ? "command" : "text.bubble")
+            }
+            .onDelete { at in
+                var list = settings.now.chatCustom
+                list.remove(atOffsets: at)
+                setChatCustom(list)
+            }
+            .onMove { from, to in
+                var list = settings.now.chatCustom
+                list.move(fromOffsets: from, toOffset: to)
+                setChatCustom(list)
+            }
+            TextField("A /command or a phrase", text: $chatDraft)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onSubmit(addChat)
+            Button("Add", action: addChat).disabled(chatDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+            if let chatProblem { Text(chatProblem).font(.footnote).foregroundStyle(.red) }
+        } header: {
+            Text("Saved Entries")
+        } footer: {
+            Text("Your entries show first in the chat bar’s quick row, after the channels. One starting with / runs as soon as it’s tapped, like /sit or /cast Hearthstone; anything else is added to the line, so you can point it at a channel first. Swipe left to delete; touch and hold, then drag, to reorder.")
+        }
+    }
+
+    private func addChat() {
+        let item = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !item.isEmpty else { return }
+        if item.count > chatEntryMax { chatProblem = "That’s longer than a chat line (\(chatEntryMax) characters)."; return }
+        if settings.now.chatCustom.contains(item) { chatProblem = "That’s already saved."; return }
+        if settings.now.chatCustom.count >= chatCustomMax { chatProblem = "That’s the most entries (\(chatCustomMax)); delete one first."; return }
+        setChatCustom(settings.now.chatCustom + [item])
+        chatDraft = ""
+        chatProblem = nil
+    }
+
+    private func setChatCustom(_ list: [String]) {
+        settings.now.chatCustom = list
+        UserDefaults.standard.set(list, forKey: chatCustomKey)
     }
 
     // R and the keyboard buttons, one list: they're the same kind of square, sized together and moved the

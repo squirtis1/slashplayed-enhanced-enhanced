@@ -8,6 +8,8 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Added
 
+- Your own chat quick picks (Settings > Controls > Chat): save /commands or phrases, and they show
+  first in the chat bar's quick row, after the channels.
 - An Addons page for each game (Settings > Games > a game > Addons), in two matching sections:
   Default, the addons Slashplayed downloads, and Added, others you add from a CurseForge download
   link (or a GitHub release's ZIP). Any addon in either can be switched off or deleted, which removes
