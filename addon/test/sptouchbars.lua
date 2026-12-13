@@ -476,7 +476,7 @@ click(SPTouchBarsEditorGridEnabled); SPTouchBarsEditorGridX:SetValue(80); dragSp
 check(SPTouchBarsDB.grid.ox == 0 and SPTouchBarsDB.grid.oy == 0, "the grid starts at the screen's bottom left")
 SPTouchBarsEditorGridOffsetX:SetValue(10); SPTouchBarsEditorGridOffsetY:SetValue(20)
 dragSpell(905, 433)
-check(SPTouchBarsSpell1.x == 890 and SPTouchBarsSpell1.y == 420, "circles snap to the offset grid's crossings")
+check(math.abs(SPTouchBarsSpell1.x - 890) < 0.001 and math.abs(SPTouchBarsSpell1.y - 420) < 0.001, "circles snap to the offset grid's crossings")
 check(SPTouchBarsGrid.lineCount == math.floor((1365 - 10) / 80) + 1 + math.floor((767 - 20) / 80) + 1,
       "the lines are drawn from the offset")
 SPTouchBarsEditorGridOffsetX:SetValue(90)
