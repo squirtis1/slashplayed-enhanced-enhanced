@@ -169,6 +169,11 @@ local function loadSettings()
     db.grid.enabled = db.grid.enabled ~= false
     db.grid.x = math.floor(number(db.grid.x, 48, 20, 200) + 0.5)
     db.grid.y = math.floor(number(db.grid.y, 48, 20, 200) + 0.5)
+    -- The grid's zero: where its lines start, from the screen's bottom left, so a chosen cell size
+    -- can be slid until the lines sit where the player wants them. Kept under one cell, since an
+    -- offset of a whole cell draws the same lines.
+    db.grid.ox = math.floor(number(db.grid.ox, 0, 0, 200) + 0.5) % db.grid.x
+    db.grid.oy = math.floor(number(db.grid.oy, 0, 0, 200) + 0.5) % db.grid.y
     -- The zoom slider: under the minimap until it's dragged somewhere (then x, y like the others).
     if type(db.zoom) ~= "table" then db.zoom = {} end
     db.zoom.enabled = db.zoom.enabled ~= false
@@ -493,11 +498,12 @@ local function makeEditable(button)
         local scale, config = UIParent:GetEffectiveScale(), configFor(self)
         local cx, cy = x / scale + self.dragX, y / scale + self.dragY
         -- Spell circles, Interact, and Target snap their centers to the grid's lines, counted from the
-        -- screen's bottom left, so the whole right-hand cluster lines up.
+        -- grid's zero (the screen's bottom left plus its offset), so the whole right-hand cluster lines up.
         local snaps = self.kind == "spells" or self.kind == "controls" and (self.index == "interact" or self.index == "target")
         if snaps and db.grid.enabled then
-            cx = math.floor(cx / db.grid.x + 0.5) * db.grid.x
-            cy = math.floor(cy / db.grid.y + 0.5) * db.grid.y
+            local g = db.grid
+            cx = math.floor((cx - g.ox) / g.x + 0.5) * g.x + g.ox
+            cy = math.floor((cy - g.oy) / g.y + 0.5) * g.y + g.oy
         end
         config.x, config.y = cx / UIParent:GetWidth(), cy / UIParent:GetHeight()
         if self.kind == "utility" then layoutUtility() else position(self) end
@@ -1021,15 +1027,34 @@ local function createPanel()
     links(spellsPage, 164)
     button(spellsPage, "GridLink", "Grid snap", 16, 208, 288, function() navigate("grid") end)
     label(spellsPage, "Drop a spell, item, or macro onto a circle.\nDrag the highlighted circle to move it.", 16, -260)
-    local gridPage = page("Grid", 284)
+    local gridPage = page("Grid", 476)
     button(gridPage, "GridBack", "< Back to layout", 16, 0, 288, function() navigate("layout") end)
     toggle(gridPage, "GridEnabled", "Snap to grid", 48, function() return db.grid.enabled end,
         function(value) db.grid.enabled = value end)
+    -- A new cell size keeps the offset under one cell, so the zero stays where it was when it fits.
     range(gridPage, "GridX", "Column width (X)", 96, 20, 200, 2,
-        function() return db.grid.x end, function(value) db.grid.x = value end)
+        function() return db.grid.x end, function(value) db.grid.x = value; db.grid.ox = db.grid.ox % value end)
     range(gridPage, "GridY", "Row height (Y)", 164, 20, 200, 2,
-        function() return db.grid.y end, function(value) db.grid.y = value end)
-    label(gridPage, "Spell circles, Interact, and Target snap their\ncentres to the lines, shown only while editing.", 16, -236)
+        function() return db.grid.y end, function(value) db.grid.y = value; db.grid.oy = db.grid.oy % value end)
+    -- The offsets slide the lines right and up a point at a time; past one cell they wrap to 0,
+    -- which draws the same lines, so + keeps stepping smoothly.
+    range(gridPage, "GridOffsetX", "Offset X", 232, 0, 199, 1,
+        function() return db.grid.ox end, function(value) db.grid.ox = value % db.grid.x end)
+    range(gridPage, "GridOffsetY", "Offset Y", 300, 0, 199, 1,
+        function() return db.grid.oy end, function(value) db.grid.oy = value % db.grid.y end)
+    -- Center: a line through the middle of the screen both ways, so a layout can mirror around it.
+    button(gridPage, "GridCenter", "Center on screen", 16, 368, 140, function()
+        if InCombatLockdown() then return end
+        db.grid.ox = math.floor(UIParent:GetWidth() / 2 + 0.5) % db.grid.x
+        db.grid.oy = math.floor(UIParent:GetHeight() / 2 + 0.5) % db.grid.y
+        apply()
+    end)
+    button(gridPage, "GridResetOffset", "Reset offset", 164, 368, 140, function()
+        if InCombatLockdown() then return end
+        db.grid.ox, db.grid.oy = 0, 0
+        apply()
+    end)
+    label(gridPage, "Spell circles, Interact, and Target snap their\ncentres to the lines, shown only while editing.\nOffset moves where the lines start.", 16, -412)
     local utilityPage = page("Utility", 368)
     counter(utilityPage, "UtilityCount", "Utility buttons", 0, function() return db.utilityCount end,
         function(value) db.utilityCount = value end, 0, function() return MAX_UTILITY end)
@@ -1394,8 +1419,10 @@ drawGrid = function()
             end
             texture:Show()
         end
-        for x = db.grid.x, w - 1, db.grid.x do line(true, x) end
-        for y = db.grid.y, h - 1, db.grid.y do line(false, y) end
+        -- From the zero onward; an offset of 0 skips the line on the screen's own edge.
+        local g = db.grid
+        for x = g.ox > 0 and g.ox or g.x, w - 1, g.x do line(true, x) end
+        for y = g.oy > 0 and g.oy or g.y, h - 1, g.y do line(false, y) end
     end
     for i = used + 1, #gridLines do gridLines[i]:Hide() end
     gridFrame.lineCount = used

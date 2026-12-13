@@ -26,6 +26,9 @@ All notable changes to Slashplayed are documented here. The format is based on
 - Grid snap for spell circles, Interact, and Target in the touch-bar layout editor (Spells > Grid
   snap): they snap to faint guide lines, 48 by 48 to start, with separate column and row sizes that
   every character shares, and it can be turned off.
+- Grid offset in the touch-bar layout editor (Spells > Grid snap): Offset X and Offset Y move
+  where the snap lines start, so a cell size can be lined up to your layout. Center on screen runs
+  lines through the middle of the screen, and Reset offset puts them back.
 - Lock Controls in Settings > Touch: R, the joystick, and the keyboard keys keep working but can't
   be dragged out of place.
 - Copy and paste in the game's text boxes: Cmd+V pastes from the device's clipboard (an addon's
