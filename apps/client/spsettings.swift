@@ -179,7 +179,8 @@ final class Settings: ObservableObject {
     @Published var now = Snapshot()
     @Published var email: String?  // while shown; nil hides it
     @Published var path: [Page] = []
-    @Published var category: SettingsCategory? = SettingsCategory.available.first
+    // nil at first: Settings opens on its list of categories (Controls, Display, ...), not inside the first one.
+    @Published var category: SettingsCategory?
     @Published var confirmation: Confirmation?
     weak var host: UIViewController?
     var drill: String?
@@ -386,6 +387,7 @@ private struct DoneButton: ToolbarContent {
 
 struct SettingsView: View {
     @ObservedObject var settings: Settings
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var columns: NavigationSplitViewVisibility = .all
 
     var body: some View {
@@ -407,27 +409,37 @@ struct SettingsView: View {
             .listStyle(.sidebar)
             .navigationTitle("Settings")
             .navigationSplitViewColumnWidth(min: 260, ideal: 280, max: 320)
+            // On an iPhone the list is the whole screen at first, so it needs Done; on an iPad the detail's has it.
+            .toolbar { if sizeClass == .compact { DoneButton(settings: settings) } }
         } detail: {
-            NavigationStack(path: $settings.path) {
-                List { categoryContent(settings.category ?? SettingsCategory.available[0]) }
-                    .listStyle(.insetGrouped)
-                    .navigationTitle((settings.category ?? SettingsCategory.available[0]).title)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { DoneButton(settings: settings) }
-                    .navigationDestination(for: Page.self) { page in
-                        switch page {
-                        case .acknowledgements: AcknowledgementsView(settings: settings)
-                        case .addons(let flavor): AddonsView(settings: settings, flavor: flavor)
-                        case .license(let license):
-                            LicenseView(license: license).navigationTitle(license.name).toolbar { DoneButton(settings: settings) }
-                        default:
-                            List { pageContent(page) }
-                                .listStyle(.insetGrouped)
-                                .navigationTitle(pageTitle(page))
-                                .navigationBarTitleDisplayMode(.inline)
-                                .toolbar { DoneButton(settings: settings) }
+            if settings.category == nil {
+                // An iPad shows the list beside this at first: a prompt until a category is picked.
+                NavigationStack {
+                    ContentUnavailableView("Settings", systemImage: "gearshape", description: Text("Choose a category."))
+                        .toolbar { DoneButton(settings: settings) }
+                }
+            } else {
+                NavigationStack(path: $settings.path) {
+                    List { categoryContent(settings.category ?? SettingsCategory.available[0]) }
+                        .listStyle(.insetGrouped)
+                        .navigationTitle((settings.category ?? SettingsCategory.available[0]).title)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { DoneButton(settings: settings) }
+                        .navigationDestination(for: Page.self) { page in
+                            switch page {
+                            case .acknowledgements: AcknowledgementsView(settings: settings)
+                            case .addons(let flavor): AddonsView(settings: settings, flavor: flavor)
+                            case .license(let license):
+                                LicenseView(license: license).navigationTitle(license.name).toolbar { DoneButton(settings: settings) }
+                            default:
+                                List { pageContent(page) }
+                                    .listStyle(.insetGrouped)
+                                    .navigationTitle(pageTitle(page))
+                                    .navigationBarTitleDisplayMode(.inline)
+                                    .toolbar { DoneButton(settings: settings) }
+                            }
                         }
-                    }
+                }
             }
         }
         .navigationSplitViewStyle(.balanced)

@@ -125,6 +125,7 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Changed
 
+- Settings opens on its list (Controls, Display, Games, Account, About) instead of inside Controls.
 - Settings > Controls is reorganized: a Joystick page and a Buttons page (R and the keyboard buttons
   together, in one list), with what applies to all of them on Controls itself: Lock Controls,
   Opacity, a Joystick Size slider, a Button Size slider, and the touch gestures (Click With and Look
