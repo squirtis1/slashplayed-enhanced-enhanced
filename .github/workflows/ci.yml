@@ -253,6 +253,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # On Windows, cargo's output goes to a short folder: OpenSSL's build (openssl-src, under build.rs's
+      # OUT_DIR) nests deep enough that, under the runner's D:\a\<repo>\<repo>\ with this fork's long
+      # name, its object paths pass MSVC's 260-character limit and cl fails with C1083 on an empty name.
+      - name: Shorten Windows build paths
+        if: runner.os == 'Windows'
+        run: echo "CARGO_TARGET_DIR=C:/t" >> "$GITHUB_ENV"
+
       # rustup, pinned and checked as for the companion; apps/companion-rs/rust-toolchain.toml then picks Rust.
       - name: Install rustup
         env:

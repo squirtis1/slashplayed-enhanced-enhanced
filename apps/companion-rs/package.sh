@@ -40,7 +40,8 @@ case $TARGET in
   *) die "unknown target $TARGET" ;;
 esac
 arch=${TARGET%%-*}
-REL=$CRATE/target/$TARGET/release
+# CARGO_TARGET_DIR when the build set one (CI on Windows, for a short path), else the crate's target/.
+REL=${CARGO_TARGET_DIR:-$CRATE/target}/$TARGET/release
 for b in slashplayed-companion slashplayed-cli; do
   [ -f "$REL/$b$exe" ] || die "no $REL/$b$exe: build it first (cargo build --release --locked --target $TARGET)"
 done
