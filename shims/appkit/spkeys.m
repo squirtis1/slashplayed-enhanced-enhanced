@@ -20,6 +20,9 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
 - (void)layoutInRect:(CGRect)rect;
 - (void)cancelInput;
 - (void)syncWithEvent:(UIEvent *)event;
+// The square's size before it's fitted to the screen: the keys' shared sp_keyboard_size, clamped. SPWheelControl
+// overrides it with its own size when one is saved.
+- (double)savedSize;
 @end
 
 @implementation SPKeyboardButton {
@@ -104,13 +107,15 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
     [super didMoveToWindow];
     if (!self.window) [self cancelInput];
 }
+- (double)savedSize {
+    id saved = [NSUserDefaults.standardUserDefaults objectForKey:sp_keyboard_size_key];
+    double size = [saved isKindOfClass:NSNumber.class] ? [saved doubleValue] : sp_keyboard_default_size;
+    if (!isfinite(size)) size = sp_keyboard_default_size;
+    return MAX(sp_keyboard_min_size, MIN(sp_keyboard_max_size, size));
+}
 - (void)layoutInRect:(CGRect)rect {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    id savedSize = [defaults objectForKey:sp_keyboard_size_key];
-    double size = [savedSize isKindOfClass:NSNumber.class] ? [savedSize doubleValue] : sp_keyboard_default_size;
-    if (!isfinite(size)) size = sp_keyboard_default_size;
-    size = MAX(sp_keyboard_min_size, MIN(sp_keyboard_max_size, size));
-    CGFloat outer = size;
+    CGFloat outer = [self savedSize];
     BOOL room = !CGRectIsNull(rect) && rect.size.width >= sp_keyboard_min_size + 16 && rect.size.height >= sp_keyboard_min_size + 16;
     if (room) outer = MIN(outer, MIN(rect.size.width, rect.size.height) - 16);
     CGRect centers = room ? CGRectInset(rect, outer / 2 + 8, outer / 2 + 8) : CGRectZero;

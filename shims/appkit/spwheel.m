@@ -6,9 +6,11 @@
 // default) needs no binding of its own. Since dragging is its input, it moves by a hold instead: rest
 // a finger on it, alone and still, for two seconds until its outline fills, then drag, as every button
 // moves (SPMoveHold, spthumb.m; not while controls are locked). It's
-// SPKeyboardButton's square, so it shares its size setting, saved position, and on/off switch
-// (sp_wheel_enabled), and starts hidden like the held keys; it draws as a pill 2.5 times the keys' width
-// tall, with a haptic tick per notch.
+// SPKeyboardButton's square, so it shares its saved position and on/off switch (sp_wheel_enabled), and
+// starts hidden like the held keys; its size follows the keys' until Settings saves one of its own
+// (sp_wheel_size, the pill's width, in the keys' range; removed again to match them); it draws as a
+// pill 2.5 times its width tall, with a haptic tick per notch.
+static NSString *const sp_wheel_size_key = @"sp_wheel_size";
 static const CGFloat sp_wheel_notch = 14;
 // A pill sp_wheel_tall times the keys' width, for a longer stroke than a square gives: △ and ▽ at its
 // ends, and grooves between them that roll with the finger, one groove per notch, as a wheel's do.
@@ -50,6 +52,11 @@ static const int sp_wheel_grooves = 7;
     }
     _tick = [UISelectionFeedbackGenerator new];
     return self;
+}
+- (double)savedSize {
+    id saved = [NSUserDefaults.standardUserDefaults objectForKey:sp_wheel_size_key];
+    if (![saved isKindOfClass:NSNumber.class] || !isfinite([saved doubleValue])) return [super savedSize];
+    return MAX(sp_keyboard_min_size, MIN(sp_keyboard_max_size, [saved doubleValue]));
 }
 - (void)layoutInRect:(CGRect)rect {
     [super layoutInRect:rect];

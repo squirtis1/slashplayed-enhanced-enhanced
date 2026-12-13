@@ -1039,8 +1039,9 @@ and scroll events and `NSTextInputClient`), with no event taps. `spevent.m`:
   Shift, Alt, and Space controls. Settings > Controls > Buttons toggles each independently, all off by
   default (`sp_ctrl_enabled`, `sp_shift_enabled`, `sp_alt_enabled`, and `sp_space_enabled`). Each owns
   its touch outside the game's mouse/chord path, sends a normal keyboard press and release, and saves
-  its normalized position as `sp_<name>_position`. `sp_keyboard_size` shares a 44–152-point face size,
-  default 76. Modifier squares drag like R. Space's circular move ring adds 52 points to its face size
+  its normalized position as `sp_<name>_position`. `sp_keyboard_size` shares a 22–152-point face size,
+  default 44 (`-savedSize`). The Scroll Wheel (`SPWheelControl`, spwheel.m) overrides `-savedSize` with
+  `sp_wheel_size`, its own width in the same range, when Settings has saved one; unset, it follows the keys. Modifier squares drag like R. Space's circular move ring adds 52 points to its face size
   and reuses `SPJoystickHandle` through `SPMovableControl`: two seconds with progress feedback,
   gold on unlock, early movement cancels, and lifting relocks. The whole visible Space circle owns one
   touch, pressing Space immediately and forwarding that touch to the noninteractive ring's hold state

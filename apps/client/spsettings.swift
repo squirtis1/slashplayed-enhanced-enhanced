@@ -58,6 +58,9 @@ private let keyboardSizeKey = "sp_keyboard_size"
 private let keyboardDefaultSize = 44.0  // the slider's 58%
 private let keyboardPercentBase = 76.0
 private let keyboardSizeRange = 22.0...152.0  // 29% to 200%: down to half the default
+// The Scroll Wheel's own width, in the keys' range (spwheel.m): unset, it follows keyboardSizeKey (shown as Match);
+// Match Button Size removes it again.
+private let wheelSizeKey = "sp_wheel_size"
 // spevent.m multiplies a finger's mouselook drag by this; 2 (double the original speed) when unset.
 private let lookSpeedKey = "sp_look_speed"
 private let lookSpeedDefault = 2.0
@@ -162,6 +165,7 @@ struct Snapshot {
     var joystickSize = joystickDefaultSize
     var keyboardEnabled: Set<String> = []
     var keyboardSize = keyboardDefaultSize
+    var wheelSize: Double?  // nil: the wheel matches Button Size
     var lookSpeed = lookSpeedDefault
     var perfOverlay = true
     var highFrameRate = false
@@ -212,6 +216,9 @@ final class Settings: ObservableObject {
         }.map(\.name))
         let keyboardSize = (UserDefaults.standard.object(forKey: keyboardSizeKey) as? NSNumber)?.doubleValue ?? keyboardDefaultSize
         s.keyboardSize = keyboardSize.isFinite ? min(keyboardSizeRange.upperBound, max(keyboardSizeRange.lowerBound, keyboardSize)) : keyboardDefaultSize
+        if let wheelSize = (UserDefaults.standard.object(forKey: wheelSizeKey) as? NSNumber)?.doubleValue, wheelSize.isFinite {
+            s.wheelSize = min(keyboardSizeRange.upperBound, max(keyboardSizeRange.lowerBound, wheelSize))
+        }
         let lookSpeed = (UserDefaults.standard.object(forKey: lookSpeedKey) as? NSNumber)?.doubleValue ?? lookSpeedDefault
         s.lookSpeed = lookSpeed.isFinite ? min(lookSpeedRange.upperBound, max(lookSpeedRange.lowerBound, lookSpeed)) : lookSpeedDefault
         s.perfOverlay = UserDefaults.standard.object(forKey: perfOverlayKey) as? Bool ?? true
@@ -534,10 +541,29 @@ struct SettingsView: View {
                     .accessibilityLabel("Button Size")
                 }
                 .disabled(shownButtons == 0)
+                if settings.now.keyboardEnabled.contains("wheel") {
+                    VStack(alignment: .leading) {
+                        LabeledContent("Scroll Wheel Size", value: settings.now.wheelSize.map {
+                            "\(Int(($0 / keyboardPercentBase * 100).rounded()))%"
+                        } ?? "Match")
+                        Slider(value: Binding(get: { settings.now.wheelSize ?? settings.now.keyboardSize }, set: {
+                            settings.now.wheelSize = $0
+                            UserDefaults.standard.set($0, forKey: wheelSizeKey)
+                        }), in: keyboardSizeRange, step: 2)
+                        .accessibilityLabel("Scroll Wheel Size")
+                    }
+                    Button("Match Button Size") {
+                        settings.now.wheelSize = nil
+                        UserDefaults.standard.removeObject(forKey: wheelSizeKey)
+                    }
+                    .disabled(settings.now.wheelSize == nil)
+                }
             } header: {
                 Text("Size")
             } footer: {
-                Text("Button Size sets R, the keyboard buttons, and the Scroll Wheel together. Sizes are saved on this device.")
+                Text(settings.now.keyboardEnabled.contains("wheel")
+                     ? "Button Size sets R and the keyboard buttons together. Scroll Wheel Size follows Button Size (Match) until you change it. Sizes are saved on this device."
+                     : "Button Size sets R and the keyboard buttons together. Turn on the Scroll Wheel under Buttons to size it separately. Sizes are saved on this device.")
             }
             Section {
                 LabeledContent("Click With") {

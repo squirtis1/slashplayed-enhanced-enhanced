@@ -282,6 +282,20 @@ static void sp_test_keyboard_taps(SPInputView *view) {
     for (SPEvent *e in sp_events) if (e->type == SPScrollWheel && e->deltaY == -1) downs++;
     sp_test_check(downs == 3 && CGPointEqualToPoint(wheel.center, initial) && !wheel.highlighted,
                   @"Dragging back down sends downward notches, and scrolling never moves the wheel.");
+    // Its own size: once saved, the wheel stops following the keys' size; removed, it matches them again.
+    [defaults removeObjectForKey:@"sp_wheel_size"];
+    [defaults setDouble:48 forKey:sp_keyboard_size_key]; [view setNeedsLayout]; [view layoutIfNeeded];
+    sp_test_check(wheel.bounds.size.width == 48, @"The scroll wheel follows the keys' size until it has its own.");
+    [defaults setDouble:56 forKey:@"sp_wheel_size"]; [view setNeedsLayout]; [view layoutIfNeeded];
+    SPKeyboardButton *spaceKey = sp_test_keyboard_button(view, @"space");
+    sp_test_check(wheel.bounds.size.width == 56 && wheel.bounds.size.height == 140 &&
+                  (spaceKey.hidden || spaceKey.bounds.size.width == 48),
+                  @"A saved wheel size sizes only the wheel, still 2.5 times as tall as wide.");
+    [defaults setDouble:10 forKey:@"sp_wheel_size"]; [view setNeedsLayout]; [view layoutIfNeeded];
+    sp_test_check(wheel.bounds.size.width == 22, @"The wheel's own size has the keys' 22-point floor.");
+    [defaults removeObjectForKey:@"sp_wheel_size"]; [view setNeedsLayout]; [view layoutIfNeeded];
+    sp_test_check(wheel.bounds.size.width == 48, @"Removing the wheel's size matches it to the keys again.");
+    [defaults removeObjectForKey:sp_keyboard_size_key]; [view setNeedsLayout]; [view layoutIfNeeded];
 
     for (NSString *name in @[@"ctrl", @"shift", @"alt", @"tab", @"space", @"menu", @"layout", @"chat", @"wheel"]) {
         [defaults removeObjectForKey:[NSString stringWithFormat:@"sp_%@_position", name]];

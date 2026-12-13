@@ -56,8 +56,10 @@ settings that apply to all of them:
   thumb can't drag one away.
 - **Opacity**: below 100% fades every control so more of the game shows; above 100% (up to 200%)
   makes them easier to see. A pressed button always shows solid.
-- **Joystick Size** and **Button Size**, set separately. Button Size sets **R**, the keyboard buttons,
-  and the Scroll Wheel together, from 29% to 200%.
+- **Joystick Size** and **Button Size**, set separately. Button Size sets **R** and the keyboard
+  buttons together, from 29% to 200%.
+- **Scroll Wheel Size**, shown while the Scroll Wheel is on: it says Match and follows Button Size
+  until you move it, then keeps its own size. **Match Button Size** puts it back.
 - **Touch Gestures**: Click With and Look Speed.
 
 ### Buttons
