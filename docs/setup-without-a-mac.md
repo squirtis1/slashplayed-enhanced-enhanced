@@ -110,9 +110,5 @@ Test builds are posted as **prereleases** on the
 - **"the team can make N more App ID(s)":** a free Apple ID can make 10 App IDs a week, and Slashplayed
   needs 2 the first time. Wait a few days.
 - **The app won't open:** on a free Apple ID, it's been more than 7 days. Run the tool again.
-- **"This iPad has no signing key to make it with"** (or iPhone) when you tap a game: the device has no
-  signing key to install games with. Every run sends one, so run the tool again with the device plugged
-  in, then open Slashplayed. Builds before this fix didn't send it. **Forget Signing Identity** in
-  Slashplayed's Settings deletes the key until the next run.
 
 More is in [troubleshooting](troubleshooting.md).

@@ -148,10 +148,6 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Fixed
 
-- Games install and update on an iPad or iPhone set up from Windows or Linux. The Slashplayed
-  Companion for Windows and Linux now sends the device the signing key it needs to make a game's
-  program, so it no longer says it "has no signing key to make it with". Run the tool once more with
-  the device plugged in, then open Slashplayed.
 - The joystick's ↔ move handle grows and shrinks with the joystick and sits on its ring, instead of
   drifting off to the corner of a large joystick.
 - OpenMap and Questie install. OpenMap's download (226 MB, 589 MB unpacked) was over the

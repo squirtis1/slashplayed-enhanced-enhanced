@@ -47,9 +47,6 @@ rsa = "0.9.10"
 rcgen = { version = "0.14.7", default-features = false, features = ["ring", "pem"] }
 x509-cert = "0.2.5"
 sha2 = "0.11.0"
-# The signing identity sent to the device as a .p12 (provision::device_identity): the writer isideload's own
-# CertificateIdentity::as_p12 uses, called directly, since that sits behind the LGPL feature this leaves off.
-p12-keystore = { version = "0.3.0-rc4", package = "isideload-p12-keystore" }
 hex = "0.4.3"
 rand = "0.8.5"
 http = "1.4"

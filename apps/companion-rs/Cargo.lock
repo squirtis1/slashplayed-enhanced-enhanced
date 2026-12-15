@@ -5146,7 +5146,6 @@ dependencies = [
  "idevice",
  "image",
  "isideload",
- "isideload-p12-keystore",
  "keyring",
  "plist",
  "rand 0.8.8",

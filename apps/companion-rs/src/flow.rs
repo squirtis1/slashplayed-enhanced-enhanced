@@ -357,9 +357,6 @@ pub trait Backend {
     async fn send_ddi(&mut self, ui: &dyn Frontend) -> Result<bool, Report>;
     /// The Apple token into the container: false when the sign-in made none (--server-client-info).
     async fn send_token(&mut self) -> Result<bool, Report>;
-    /// The signing identity into the container (Library/spidentity.p12 and .pass), every install: the
-    /// device signs the games it installs and updates with it. The .p12's size.
-    async fn send_identity(&mut self) -> Result<usize, Report>;
 }
 
 /// Exactly one team is the one: none is an error, several are the person's to choose.
@@ -442,9 +439,8 @@ pub async fn install(b: &mut impl Backend, ui: &dyn Frontend, opts: &Options<'_>
     ui.report(Event::Step(Step::Install));
     b.sign_and_install(&d, &team, &bundle_id, free, ui).await?;
 
-    // 6. Into the container: the pairing record, the developer disk image, the Apple token (for a launcher
-    // that renews its own profiles; this repo's doesn't read it yet), and the signing identity, without which
-    // the device can't install or update a game (apps/client/sppatch.m's no_identity).
+    // 6. Into the container: the pairing record, the developer disk image, and the Apple token (with it the
+    // app gets its own renewed profiles from Apple: apps/client/spapple.m).
     ui.report(Event::Step(Step::Container));
     if b.has_pairing(&d, &bundle_id).await? {
         ui.say("the app already has a pairing record");
@@ -461,8 +457,6 @@ pub async fn install(b: &mut impl Backend, ui: &dyn Frontend, opts: &Options<'_>
     } else {
         "no Apple token sent (--server-client-info): the app can't renew its own profiles"
     });
-    let size = b.send_identity().await?;
-    ui.say(&format!("sent the signing key for games ({size} bytes); Slashplayed takes it into its keychain when it opens"));
 
     let (device, developer_mode_off) = turn_on_developer_mode(b, ui, d, developer_mode).await?;
     let done = Done { device, free, renews, pair_only: false, expired: None, developer_mode_off };
@@ -825,10 +819,6 @@ pub(crate) mod fake {
             self.log("token".into());
             Ok(self.token)
         }
-        async fn send_identity(&mut self) -> Result<usize, Report> {
-            self.log("identity".into());
-            Ok(2600)
-        }
     }
 }
 
@@ -919,7 +909,6 @@ mod tests {
             [
                 "kit", "trust A", "devmode A", "anisette https://anisette.example", "sms 3", "code 123456 sms=true",
                 "provision T1 T1.slashplayed", "install free=true", "has pairing? T1.slashplayed", "pairing", "ddi", "token",
-                "identity",
             ]
         );
         // One team: never asked. The password once, the code twice (the text, then the code).
@@ -1013,7 +1002,7 @@ mod tests {
             [
                 "kit", "trust A", "devmode A", "anisette https://anisette.example", "sms 3", "code 123456 sms=true",
                 "provision T1 T1.slashplayed", "install free=true", "has pairing? T1.slashplayed", "pairing", "ddi", "token",
-                "identity", "devmode A again", "devmode A again", "devmode A again",
+                "devmode A again", "devmode A again", "devmode A again",
             ]
         );
         let events = ui.events();
@@ -1027,7 +1016,7 @@ mod tests {
         let mut b = Fake { dev_mode: vec![Ok(false)], ..Default::default() };
         let done = install(&mut b, &Person::default(), &opts()).await.unwrap();
         assert!(done.developer_mode_off);
-        assert_eq!(b.calls().last().map(String::as_str), Some("identity"), "{:?}", b.calls());
+        assert_eq!(b.calls().last().map(String::as_str), Some("token"), "{:?}", b.calls());
         assert_eq!(b.calls().iter().filter(|c| c.starts_with("devmode")).count(), 1, "{:?}", b.calls());
         let lines = done.lines().join("\n");
         assert!(lines.contains("Developer Mode is off on iPhone A") && lines.contains("Open Slashplayed once"), "{lines}");
