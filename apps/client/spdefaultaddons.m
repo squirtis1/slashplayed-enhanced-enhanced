@@ -29,14 +29,14 @@ static BOOL matches(NSData *data, NSString *sha) {
 }
 
 // One file of the archive, from its central directory entry, with where its data starts.
-@interface SPZipEntry : NSObject {
+@interface SPDefaultZipEntry : NSObject {
 @public
     NSString *file;
     NSUInteger start, packed, plain, method;
     uint32_t crc;
 }
 @end
-@implementation SPZipEntry
+@implementation SPDefaultZipEntry
 @end
 
 // A folder's TOC: <name>/<name>.toc, or a flavor's own, <name>/<name>_Forever.toc or <name>/<name>-Classic.toc
@@ -53,7 +53,7 @@ static BOOL is_toc(NSString *file, NSString *name) {
 // The publisher's ZIP uses deflate and data descriptors, so sizes come from the central directory,
 // rather than the local headers. No ZIP64, encryption, links, or paths outside the named addon folders.
 // This reads the directory only; inflate_entry reads each file's bytes.
-static NSArray<SPZipEntry *> *zip_entries(NSData *zip, NSArray<NSString *> *names) {
+static NSArray<SPDefaultZipEntry *> *zip_entries(NSData *zip, NSArray<NSString *> *names) {
     const uint8_t *p = zip.bytes;
     NSUInteger size = zip.length;
     if (size < 22) return nil;
@@ -70,7 +70,7 @@ static NSArray<SPZipEntry *> *zip_entries(NSData *zip, NSArray<NSString *> *name
     NSUInteger count = le(end + 10, 2), at = le(end + 16, 4), length = le(end + 12, 4);
     if (le(end + 4, 2) || le(end + 6, 2) || le(end + 8, 2) != count ||
         count == 0 || count > sp_entries_max || at > end || length != end - at) return nil;
-    NSMutableArray<SPZipEntry *> *entries = [NSMutableArray array];
+    NSMutableArray<SPDefaultZipEntry *> *entries = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     NSUInteger total = 0;
     for (NSUInteger i = 0; i < count; i++) {
@@ -100,7 +100,7 @@ static NSArray<SPZipEntry *> *zip_entries(NSData *zip, NSArray<NSString *> *name
         NSUInteger start = local + 30 + le(local + 26, 2) + le(local + 28, 2);
         if (start > size || packed > size - start || (method == 0 && packed != plain)) return nil;
         [seen addObject:file];
-        SPZipEntry *e = [SPZipEntry new];
+        SPDefaultZipEntry *e = [SPDefaultZipEntry new];
         e->file = file; e->start = start; e->packed = packed; e->plain = plain; e->method = method; e->crc = crc;
         [entries addObject:e];
     }
@@ -108,22 +108,22 @@ static NSArray<SPZipEntry *> *zip_entries(NSData *zip, NSArray<NSString *> *name
     NSArray<NSString *> *folders = names;
     if (!folders) {
         NSMutableOrderedSet<NSString *> *found = [NSMutableOrderedSet orderedSet];
-        for (SPZipEntry *e in entries) [found addObject:[e->file componentsSeparatedByString:@"/"].firstObject];
+        for (SPDefaultZipEntry *e in entries) [found addObject:[e->file componentsSeparatedByString:@"/"].firstObject];
         if (!found.count || found.count > sp_folders_max) return nil;
         folders = found.array;
     }
     for (NSString *name in folders) {
         BOOL toc = NO;
-        for (SPZipEntry *e in entries) if (is_toc(e->file, name)) { toc = YES; break; }
+        for (SPDefaultZipEntry *e in entries) if (is_toc(e->file, name)) { toc = YES; break; }
         if (!toc) return nil;
     }
-    return [entries sortedArrayUsingComparator:^NSComparisonResult(SPZipEntry *a, SPZipEntry *b) {
+    return [entries sortedArrayUsingComparator:^NSComparisonResult(SPDefaultZipEntry *a, SPDefaultZipEntry *b) {
         return [a->file compare:b->file];
     }];
 }
 
 // One entry's bytes, inflated and checked against its size and CRC; nil when they don't match.
-static NSData *inflate_entry(NSData *zip, SPZipEntry *e) {
+static NSData *inflate_entry(NSData *zip, SPDefaultZipEntry *e) {
     const uint8_t *p = zip.bytes;
     NSMutableData *out = [NSMutableData dataWithLength:MAX(e->plain, 1)];
     if (e->method == 0) {
@@ -146,9 +146,9 @@ static NSData *inflate_entry(NSData *zip, SPZipEntry *e) {
 // What a finished install left: the package's digest and size, then each file's size and path. A launch
 // whose cache and files still match it touches nothing else, so OpenMap's 589 MB aren't reread and
 // inflated every start; a missing or resized file, or a changed cache, falls back to the full check.
-static NSString *install_record(NSString *sha, NSUInteger zipSize, NSArray<SPZipEntry *> *entries) {
+static NSString *install_record(NSString *sha, NSUInteger zipSize, NSArray<SPDefaultZipEntry *> *entries) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"%@\n%lu\n", sha, (unsigned long)zipSize];
-    for (SPZipEntry *e in entries) [s appendFormat:@"%lu\t%@\n", (unsigned long)e->plain, e->file];
+    for (SPDefaultZipEntry *e in entries) [s appendFormat:@"%lu\t%@\n", (unsigned long)e->plain, e->file];
     return s;
 }
 
@@ -187,11 +187,11 @@ static BOOL install_package(NSString *label, NSString *cache, NSString *game, NS
         *line = [NSString stringWithFormat:@"addons: %@ unavailable (%@); will retry next launch", label, problem ?: @"package checksum mismatch"];
         return NO;
     }
-    NSArray<SPZipEntry *> *entries = zip_entries(zip, names);
+    NSArray<SPDefaultZipEntry *> *entries = zip_entries(zip, names);
     BOOL whole = entries != nil;
     // Every file is checked before any is written, so a bad package leaves the game as it was. One at a
     // time: each is inflated, checked, and dropped.
-    for (SPZipEntry *e in entries) @autoreleasepool { if (!inflate_entry(zip, e)) { whole = NO; break; } }
+    for (SPDefaultZipEntry *e in entries) @autoreleasepool { if (!inflate_entry(zip, e)) { whole = NO; break; } }
     if (!whole) { *line = [NSString stringWithFormat:@"addons: %@ package is invalid", label]; return NO; }
     if (downloaded) {
         [fm createDirectoryAtPath:cache.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
@@ -200,7 +200,7 @@ static BOOL install_package(NSString *label, NSString *cache, NSString *game, NS
         zip = [NSData dataWithContentsOfFile:cache options:NSDataReadingMappedIfSafe error:nil];
         if (!matches(zip, sha256)) { *line = [NSString stringWithFormat:@"addons: couldn't cache %@", label]; return NO; }
     }
-    for (SPZipEntry *e in entries) {
+    for (SPDefaultZipEntry *e in entries) {
         // Check every component before writing. Resolving a whole path misses links when the leaf
         // doesn't exist yet, precisely the case on a first install or when repairing a missing file.
         NSString *path = game;
@@ -212,7 +212,7 @@ static BOOL install_package(NSString *label, NSString *cache, NSString *game, NS
         }
     }
     NSUInteger written = 0;
-    for (SPZipEntry *e in entries) @autoreleasepool {
+    for (SPDefaultZipEntry *e in entries) @autoreleasepool {
         NSString *dest = [root stringByAppendingPathComponent:e->file];
         NSData *bytes = inflate_entry(zip, e);
         if (!bytes) { *line = [NSString stringWithFormat:@"addons: %@ package is invalid", label]; return NO; }
@@ -501,9 +501,9 @@ NSDictionary *sp_addon_link_place(NSString *cache, NSString *game, NSDictionary 
             *line = [NSString stringWithFormat:@"addons: link unavailable (%@)", problem ?: @"too large"];
             return out;
         }
-        NSArray<SPZipEntry *> *entries = zip_entries(zip, nil);
+        NSArray<SPDefaultZipEntry *> *entries = zip_entries(zip, nil);
         NSMutableOrderedSet<NSString *> *found = [NSMutableOrderedSet orderedSet];
-        for (SPZipEntry *e in entries) [found addObject:[e->file componentsSeparatedByString:@"/"].firstObject];
+        for (SPDefaultZipEntry *e in entries) [found addObject:[e->file componentsSeparatedByString:@"/"].firstObject];
         for (NSString *name in found) if (!is_folder_name(name)) entries = nil;
         if (!entries) {
             out[@"status"] = @"Not an addon ZIP: each top folder needs its own .toc";
