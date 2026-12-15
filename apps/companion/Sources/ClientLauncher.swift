@@ -14,7 +14,7 @@ final class ClientLauncher {
         case starting(attempt: Int)
         /// The headset has no pairing record and shows its pairing screen (sppair.m): it waits on the person.
         case pairing
-        /// LocalDevVPN is off on the device, which waits for it on a screen of its own (spvpn.m).
+        /// The loopback VPN is off on the device, which waits for it on a screen of its own (spvpn.m).
         case waitingForVPN
         /// The patch service has a newer build than the device's image, and the device says so (sppatch.m)
         /// until the person presses Play Anyway or Update.
@@ -25,21 +25,23 @@ final class ClientLauncher {
     static let attempts = 3
     /// How long the launch may take to the end of the prepare: the helper mounting the developer disk
     /// image (personalized by Apple's server) is the slow case; a launch with it mounted takes ~2 s. The
-    /// headset's pairing screen, the wait for LocalDevVPN, and the newer-build screen wait on a person, so
+    /// headset's pairing screen, the wait for the loopback VPN, and the newer-build screen wait on a person, so
     /// they don't count: the time starts again after them.
     static let prepareTimeout: TimeInterval = 180
 
     /// The launcher's console lines this follows (apps/client/launcher.m, spjit.m, sppatch.m,
-    /// shims/system/spsystem.c).
+    /// spguestlaunch.m). The companion always installs its own build of the app before a launch, so the two
+    /// never disagree on them.
     enum Marker {
         static let attached = "[sp:launch] jit: helper attached"
         static let alreadyTraced = "[sp:launch] jit: a debugger is already attached"
         static let problem = "[sp:launch] can't prepare the client: "
-        static let detached = "[sp:System] detached"
+        /// The launcher's loader once the helper has prepared the client's code and detached (spguestlaunch.m).
+        static let detached = "[sp:launch] guest: detached"
         static let pairing = "[sp:launch] pair: showing the pairing screen"
         static let paired = "[sp:launch] pair: wrote Library/sppairing.plist"
-        static let vpnOff = "[sp:launch] vpn: waiting for LocalDevVPN"
-        static let vpnOn = "[sp:launch] vpn: LocalDevVPN is on"
+        static let vpnOff = "[sp:launch] vpn: waiting for the loopback VPN"
+        static let vpnOn = "[sp:launch] vpn: the loopback VPN is on"
         static let newerBuild = "[sp:launch] patch: showing the newer-build screen"
         static let playAnyway = "[sp:launch] patch: Play Anyway"
         /// The person chose Update: the device makes the new image itself (sppatch.m) and the launch goes on.
@@ -78,7 +80,7 @@ final class ClientLauncher {
             let consoleLog = LogFile(logs.appending(path: "console.txt"), t0: t0)
             let attached = Flag(), detached = Flag(), noSocket = Flag(), pairing = Flag(), paired = Flag()
             let newerBuild = Flag(), playAnyway = Flag()
-            // Counts, not flags: the device can wait for LocalDevVPN more than once in a launch.
+            // Counts, not flags: the device can wait for the VPN more than once in a launch.
             let vpnOff = Locked(0), vpnOn = Locked(0)
             let problem = Locked<String?>(nil), lastError = Locked<String?>(nil)
             // devicectl's own failure, from its first ERROR: line on (the client's lines come before it).
@@ -189,6 +191,9 @@ final class ClientLauncher {
                 }
                 try? await Task.sleep(for: .milliseconds(200))
             }
+            // spguest's detach comes ~0.1 s after the helper's attach, often within one poll, which then ends
+            // the loop before it saw the attach: "Client started" would never show (2 of 3 Plays did that).
+            if detached.value && !preparing { onPhase(.preparing) }
             pid = try? await device.clientPID()
             if detached.value {
                 log("prepared\(pid.map { ", pid \($0)" } ?? "")")

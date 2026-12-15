@@ -9,14 +9,14 @@ import Observation
 /// Mac isn't one of them: every game's client comes from Blizzard's CDN (ClientBuild) and the game on the
 /// device fetches its own data, so the install step only says what the Mac has, for the two things that
 /// use it (Copy Game Files from This Mac and Play with My Mac's Battle.net), and always passes. The last
-/// two steps act rather than check: the first install on each device (Pipeline.installForSetup), after
-/// which Slashplayed opens on the device alone, and, optionally, Update Games on This Device.
+/// step acts rather than checks: the first install on each device (Pipeline.installForSetup), after which
+/// Slashplayed opens on the device alone, and updates its games itself.
 @MainActor @Observable
 final class Onboarding {
     static let doneKey = "onboarded"
 
     enum StepID: Int, CaseIterable, Identifiable {
-        case xcode, account, device, helper, games, install, firstInstall, updates
+        case xcode, account, device, helper, games, install, firstInstall
 
         var id: Int { rawValue }
 
@@ -25,11 +25,10 @@ final class Onboarding {
             case .xcode: "Xcode"
             case .account: "Apple Account"
             case .device: "Your devices"
-            case .helper: "LocalDevVPN"
+            case .helper: "Loopback VPN"
             case .games: "Games"
             case .install: "Game on this Mac (optional)"
             case .firstInstall: "Install Slashplayed"
-            case .updates: "Updates on the device (optional)"
             }
         }
     }
@@ -56,14 +55,15 @@ final class Onboarding {
     private(set) var devices: [DeviceInfo] = []
     /// GameFiles.size by games ("classic_era+retail") for the games step; missing while worked out.
     private(set) var sizes: [String: Int64] = [:]
-    /// Whether each connected device has LocalDevVPN (missing: not asked yet, or not connected).
+    /// Whether each connected device has LocalDevVPN (missing: not asked yet, or not connected), which the
+    /// helper step reports but doesn't require.
     private(set) var localDevVPN: [String: Bool] = [:]
     /// Each device's free space, as its Settings counts it, once known (Device.freeSpaceNow).
     private(set) var freeSpace: [String: FreeSpace] = [:]
     /// Each usable device's install (ClientBuild.installNeed, the device asked when reachable), as of the
     /// install step's last check; missing while it's asked.
     private(set) var installed: [String: ClientBuild.InstallNeed] = [:]
-    /// The device the install step is installing on (Pipeline.installForSetup), or pushing an identity to.
+    /// The device the install step is installing on (Pipeline.installForSetup).
     private(set) var installing: String?
     private(set) var xcode: URL?
 
@@ -83,9 +83,9 @@ final class Onboarding {
 
     // MARK: Navigation
 
-    /// Starts at the first step (or the launch argument -setup-step <n>'s, 0-based, 8 for Ready: for
+    /// Starts at the first step (or the launch argument -setup-step <n>'s, 0-based, 7 for Ready: for
     /// checking a step, or a screenshot of it), and keeps checking the one on screen (every 3 s) for
-    /// things the user fixes elsewhere: Xcode, its accounts, pairing, LocalDevVPN. Not the install step:
+    /// things the user fixes elsewhere: Xcode, its accounts, pairing, the VPN. Not the install step:
     /// the 3 s check would replace what it says about a folder the user picked that holds no game.
     func begin() {
         let args = CommandLine.arguments
@@ -156,7 +156,6 @@ final class Onboarding {
         case .games: result = await checkGames()
         case .install: result = checkInstall()
         case .firstInstall: result = await checkFirstInstall()
-        case .updates: result = await checkUpdates()
         }
         if let line = result.logLine(step.title, was: status[step]) { pipeline.appendLog(line) }
         status[step] = result
@@ -325,10 +324,13 @@ final class Onboarding {
         return .ok("\(Self.list(usable.map(\.device.name))) \(usable.count == 1 ? "is" : "are") ready. To add another device, pair it as below.")
     }
 
-    /// LocalDevVPN on each usable device that's connected: without it the JIT helper can't prepare the game
-    /// (apps/client/spjit.m). The pairing itself needs nothing here: the first Play pairs an iPad or iPhone
-    /// over USB (Pipeline.setUpHelper), and the headset pairs itself on its first launch (sppair.m). A
-    /// device that isn't connected can't be asked, which doesn't hold the step up.
+    /// The loopback VPN each device needs when a game starts: without one the JIT helper can't prepare the
+    /// game (apps/client/spjit.m). Any VPN that sends 10.7.0.1 back to the device works, and nothing on the
+    /// Mac can tell another one from an unrelated VPN, so the step always passes (issue #171: Apple took
+    /// LocalDevVPN off the App Store, and requiring it stopped new users here). It says which connected
+    /// devices have LocalDevVPN, the one Slashplayed turns on itself, and for the rest what else works. The
+    /// pairing itself needs nothing here: the first Play pairs an iPad or iPhone over USB
+    /// (Pipeline.setUpHelper), and the headset pairs itself on its first launch (sppair.m).
     private func checkHelper() async -> Status {
         if devices.isEmpty { _ = await checkDevices() }
         let usable = devices.filter { $0.supported && $0.developerMode != false }
@@ -336,17 +338,10 @@ final class Onboarding {
         for d in usable where d.reachable {
             if let has = await d.device.hasApp(Device.localDevVPN) { localDevVPN[d.id] = has }
         }
-        let missing = usable.filter { localDevVPN[$0.id] == false }
-        if !missing.isEmpty {
-            return .problem("Install LocalDevVPN on \(Self.list(missing.map(\.device.name), or: true))",
-                            "It's free on the App Store. Open it once and allow its VPN configuration.")
-        }
-        let found = usable.filter { localDevVPN[$0.id] == true }.map(\.device.name)
-        let unknown = usable.filter { localDevVPN[$0.id] == nil }.map(\.device.name)
-        let away = unknown.isEmpty ? "" : " \(Self.list(unknown)) \(unknown.count == 1 ? "isn't" : "aren't") connected, so it wasn't checked: install LocalDevVPN there too."
-        // The step's lead says there's nothing to do now (OnboardingView); this says where it was found.
-        return .ok((found.isEmpty ? "" : "LocalDevVPN is installed on \(Self.list(found)).") + away)
+        return .vpn(found: usable.filter { localDevVPN[$0.id] == true }.map(\.device.name),
+                              without: usable.filter { localDevVPN[$0.id] != true }.map(\.device.name))
     }
+
 
     /// What the Mac has installed, if anything. Always passes: without an install every game still plays,
     /// streamed, and signs in on the device.
@@ -434,17 +429,6 @@ final class Onboarding {
         afterPipeline { await self.check(.firstInstall) }
     }
 
-    /// The last step's toggle: Update Games on This Device for `device`, sent to it at once
-    /// (Pipeline.pushIdentity), so it can update without a Play from this Mac first.
-    func setUpdatesGames(_ on: Bool, for device: Device) {
-        guard !pipeline.isBusy else { return }
-        pipeline.setUpdatesGames(on, for: device)
-        pipeline.appendLog("[setup] Update Games on This Device \(on ? "on" : "off") for \(device.name)")
-        installing = device.udid
-        pipeline.pushIdentity(to: device)
-        afterPipeline { await self.check(.updates) }
-    }
-
     /// Runs `then` once the action just started has finished.
     private func afterPipeline(_ then: @escaping () async -> Void) {
         Task {
@@ -452,14 +436,6 @@ final class Onboarding {
             installing = nil
             await then()
         }
-    }
-
-    /// Optional, so it always passes: what's on now.
-    private func checkUpdates() async -> Status {
-        if devices.isEmpty { _ = await checkDevices() }
-        let on = usable.filter { $0.device.updatesGames }.map(\.device.name)
-        return .ok(on.isEmpty ? "Off on every device. You can turn it on later in Settings."
-                   : "On for \(Self.list(on)).")
     }
 
     static func list(_ names: [String], or: Bool = false) -> String { SetupStatus.list(names, or: or) }
@@ -498,11 +474,13 @@ final class Onboarding {
         return d.device.flavors
     }
 
-    /// What to warn about a device's games: Retail on an iPad or iPhone, and more than the free space once known.
+    /// What to warn about a device's games: the ones its model can't run (Retail and Forever on a 6 GB one),
+    /// Retail on an iPad or iPhone, and more than the free space once known.
     func warnings(for d: DeviceInfo) -> [String] {
         var warnings: [String] = []
-        if d.device.kind != .headset, games(d).contains(.retail) {
-            warnings.append(Flavor.retailNote(noun: d.device.noun, free: freeSpace[d.id]))
+        if let reason = d.device.blockedReason(model: d.model) { warnings.append(reason) }
+        if d.device.kind != .headset, games(d).contains(.retail), let note = Flavor.retailNote(noun: d.device.noun, free: freeSpace[d.id]) {
+            warnings.append(note)
         }
         // Only a device that copies the Mac's game files needs room for them up front.
         if d.device.copiesGameFiles, let free = freeSpace[d.id], let need = size(d.device.installedFlavors), need > free.bytes {

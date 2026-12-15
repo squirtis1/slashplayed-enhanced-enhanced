@@ -1,530 +1,940 @@
+// Addons on the device: the catalog (https://github.com/paulstraw/slashplayed-addons, whose README has
+// addons.json's schema), GitHub links, a zip reader over zlib, each game's record of what Slashplayed
+// installed, and the installs, updates, and removals (spaddons.h). Settings' Addons screen
+// (spaddonsscreen.swift) and the start screen's check run them on one serial queue (the device's side, at the
+// end), never once a game has started: the game reads its AddOns in this process (sp_addons_hold).
+//
+// Nothing here hosts or builds an addon: each file is its author's, from the URL the catalog (or the GitHub
+// release) gives, checked against the catalog's size and SHA-256 before a byte of it is unpacked. Zips come
+// from third parties, so the reader refuses any path that could land outside the folder it names, symlinks,
+// and anything it can't check (zip64, encryption, other compression methods), and every entry's size and CRC
+// are checked as it's inflated. Each folder is unpacked under Library/ and swapped into AddOns in one rename
+// (renamex_np's RENAME_SWAP when it's there already), so a game never sees half a folder.
 #import "spaddons.h"
 #include <CommonCrypto/CommonDigest.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <zlib.h>
 
+// A zip that big is no addon (All The Things, among the largest, is 19 MB packed): refused before it's
+// read, and its unpacked total too, so a crafted one can't fill the device.
+static const NSUInteger max_zip = 300u << 20, max_unpacked = 1u << 30;
 
-// Ceilings, sized with headroom over the largest pinned package (OpenMap's Forever build: a 226 MB ZIP,
-// 589 MB unpacked, 3,751 files, its largest 5.6 MB). The whole archive must match its pinned digest
-// before any of this is read, so they bound work, not trust. Memory stays near one file's size: the ZIP
-// is read mapped, and each entry is inflated, checked, and dropped on its own (the old installer held
-// every unpacked file at once, which a 589 MB package can't afford on a phone).
-static const NSUInteger sp_zip_max = 512 * 1024 * 1024, sp_unpacked_max = 1024 * 1024 * 1024,
-                        sp_file_max = 16 * 1024 * 1024, sp_entries_max = 16384, sp_folders_max = 64;
-
-static NSString *sha256_hex(NSData *data) {
-    CC_SHA256_CTX ctx;
-    CC_SHA256_Init(&ctx);
-    // In slices: CC_LONG is 32-bit, and a mapped file is read page by page as it's hashed.
-    for (NSUInteger at = 0; at < data.length; at += 1 << 26)
-        CC_SHA256_Update(&ctx, (const uint8_t *)data.bytes + at, (CC_LONG)MIN((NSUInteger)1 << 26, data.length - at));
-    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256_Final(digest, &ctx);
-    NSMutableString *hex = [NSMutableString string];
-    for (NSUInteger i = 0; i < sizeof digest; i++) [hex appendFormat:@"%02x", digest[i]];
-    return hex;
+// Slashplayed's own addons (sp_addons_place): never listed, installed over, or removed here. SPTouchBars is
+// this repo's, placed the same way.
+static BOOL ours(NSString *folder) {
+    for (NSString *mine in @[@"SPMovie", @"SPHover", @"SPKeyboard", @"SPTouchBars"])
+        if ([folder caseInsensitiveCompare:mine] == NSOrderedSame) return YES;
+    return NO;
 }
 
-static BOOL matches(NSData *data, NSString *sha) {
-    return data && data.length <= sp_zip_max && [sha256_hex(data) isEqual:sha];
+// A folder name WoW loads and that's safe to make: no separators, no dot names (the catalog's build.py FOLDER).
+static BOOL folder_name_ok(NSString *name) {
+    static NSRegularExpression *re;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ re = [NSRegularExpression regularExpressionWithPattern:@"^[A-Za-z0-9!][A-Za-z0-9 _.!+-]*$" options:0 error:nil]; });
+    return [name isKindOfClass:NSString.class] && name.length <= 128 &&
+           [re numberOfMatchesInString:name options:0 range:NSMakeRange(0, name.length)] == 1;
 }
 
-// One file of the archive, from its central directory entry, with where its data starts.
-@interface SPZipEntry : NSObject {
-@public
-    NSString *file;
-    NSUInteger start, packed, plain, method;
-    uint32_t crc;
+static NSString *hex(const uint8_t *b, size_t n) {
+    NSMutableString *s = [NSMutableString stringWithCapacity:n * 2];
+    for (size_t i = 0; i < n; i++) [s appendFormat:@"%02x", b[i]];
+    return s;
 }
+
+static NSString *sha256(NSData *d) {
+    uint8_t md[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(d.bytes, (CC_LONG)d.length, md);
+    return hex(md, sizeof md);
+}
+
+// ---- the zip reader: the central directory, then each entry's local header and data (stored or raw deflate)
+
+@interface SPZipEntry : NSObject
+@property NSString *name;
+@property uint32_t crc, csize, usize, local;
+@property uint16_t method;
 @end
 @implementation SPZipEntry
 @end
 
-// A folder's TOC: <name>/<name>.toc, or a flavor's own, <name>/<name>_Forever.toc or <name>/<name>-Classic.toc
-// (Questie's QuestieTrace ships only those).
-static BOOL is_toc(NSString *file, NSString *name) {
-    NSString *prefix = [name stringByAppendingString:@"/"];
-    if (![file hasPrefix:prefix] || ![file hasSuffix:@".toc"]) return NO;
-    NSString *leaf = [file substringFromIndex:prefix.length];
-    if ([leaf containsString:@"/"] || ![leaf hasPrefix:name]) return NO;
-    NSString *rest = [leaf substringWithRange:NSMakeRange(name.length, leaf.length - name.length - 4)];
-    return !rest.length || [rest hasPrefix:@"_"] || [rest hasPrefix:@"-"];
+static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+static uint32_t le32(const uint8_t *p) { return le16(p) | (uint32_t)le16(p + 2) << 16; }
+
+// Why `name` can't be unpacked as it stands, or nil (build.py's read_zip refuses the same).
+static NSString *unsafe_name(NSString *name) {
+    if (!name.length || [name hasPrefix:@"/"] || [name containsString:@"\\"] || [name containsString:@":"] ||
+        [name rangeOfString:@"\0"].location != NSNotFound)
+        return @"an unsafe path";
+    for (NSString *part in [name componentsSeparatedByString:@"/"])
+        if ([part isEqual:@"."] || [part isEqual:@".."]) return @"an unsafe path";
+    return nil;
 }
 
-// The publisher's ZIP uses deflate and data descriptors, so sizes come from the central directory,
-// rather than the local headers. No ZIP64, encryption, links, or paths outside the named addon folders.
-// This reads the directory only; inflate_entry reads each file's bytes.
-static NSArray<SPZipEntry *> *zip_entries(NSData *zip, NSArray<NSString *> *names) {
-    const uint8_t *p = zip.bytes;
-    NSUInteger size = zip.length;
-    if (size < 22) return nil;
-    uint32_t (^le)(NSUInteger, NSUInteger) = ^uint32_t(NSUInteger off, NSUInteger count) {
-        uint32_t n = 0;
-        for (NSUInteger i = 0; i < count; i++) n |= (uint32_t)p[off + i] << (8 * i);
-        return n;
-    };
-    NSUInteger end = size - 22;
-    while (le(end, 4) != 0x06054b50 || end + 22 + le(end + 20, 2) != size) {
-        if (end == 0 || size - end > 65557) return nil;
-        end--;
-    }
-    NSUInteger count = le(end + 10, 2), at = le(end + 16, 4), length = le(end + 12, 4);
-    if (le(end + 4, 2) || le(end + 6, 2) || le(end + 8, 2) != count ||
-        count == 0 || count > sp_entries_max || at > end || length != end - at) return nil;
-    NSMutableArray<SPZipEntry *> *entries = [NSMutableArray array];
-    NSMutableSet<NSString *> *seen = [NSMutableSet set];
-    NSUInteger total = 0;
-    for (NSUInteger i = 0; i < count; i++) {
-        if (at > end || end - at < 46 || le(at, 4) != 0x02014b50) return nil;
-        NSUInteger flags = le(at + 8, 2), method = le(at + 10, 2);
-        uint32_t crc = le(at + 16, 4);
-        NSUInteger packed = le(at + 20, 4), plain = le(at + 24, 4), n = le(at + 28, 2);
-        NSUInteger next = at + 46 + n + le(at + 30, 2) + le(at + 32, 2), local = le(at + 42, 4);
-        // Bits 1–2 are deflate compression hints, bit 3 a data descriptor, and bit 11 UTF-8 names.
-        if (next > end || flags & ~0x80e || (method != 0 && method != 8) ||
-            le(at + 34, 2) || ((le(at + 38, 4) >> 16) & 0170000) == 0120000) return nil;
-        NSString *path = [[NSString alloc] initWithBytes:p + at + 46 length:n encoding:NSUTF8StringEncoding];
-        at = next;
-        if (!path.length || [path containsString:@"\\"] || [path containsString:@"\0"]) return nil;
-        BOOL directory = [path hasSuffix:@"/"];
-        NSString *file = directory ? [path substringToIndex:path.length - 1] : path;
-        NSArray<NSString *> *parts = [file componentsSeparatedByString:@"/"];
-        // A loose file beside the folders (a README, a changelog) belongs to no addon: skipped, never written.
-        if (!directory && parts.count < 2) continue;
-        // `names` nil: any folder, for a package added by link, whose folders aren't known until it's read.
-        if (names && ![names containsObject:parts.firstObject]) return nil;
-        for (NSString *part in parts) if (!part.length || [part isEqual:@"."] || [part isEqual:@".."]) return nil;
-        if (directory) continue;
-        total += plain;
-        if (total > sp_unpacked_max || plain > sp_file_max || [seen containsObject:file] ||
-            local > size || size - local < 30 || le(local, 4) != 0x04034b50) return nil;
-        NSUInteger start = local + 30 + le(local + 26, 2) + le(local + 28, 2);
-        if (start > size || packed > size - start || (method == 0 && packed != plain)) return nil;
-        [seen addObject:file];
+// Every entry, in the central directory's order; nil and *problem if any one can't be trusted.
+static NSArray<SPZipEntry *> *zip_entries(NSData *zip, NSString **problem) {
+    const uint8_t *b = zip.bytes;
+    NSUInteger n = zip.length;
+    NSInteger eocd = -1;
+    for (NSInteger i = (NSInteger)n - 22; i >= 0 && i >= (NSInteger)n - 22 - 0xFFFF; i--)
+        if (le32(b + i) == 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) { *problem = @"it isn't a zip"; return nil; }
+    uint16_t count = le16(b + eocd + 10);
+    uint32_t cd_size = le32(b + eocd + 12), cd_off = le32(b + eocd + 16);
+    if (le16(b + eocd + 4) || le16(b + eocd + 6)) { *problem = @"it's a zip split across files"; return nil; }
+    if (count == 0xFFFF || cd_size == 0xFFFFFFFF || cd_off == 0xFFFFFFFF) { *problem = @"it's a zip64, which isn't read here"; return nil; }
+    if ((uint64_t)cd_off + cd_size > (uint64_t)eocd) { *problem = @"the zip is damaged"; return nil; }
+    NSMutableArray<SPZipEntry *> *entries = [NSMutableArray arrayWithCapacity:count];
+    uint64_t unpacked = 0;
+    NSUInteger p = cd_off, end = cd_off + cd_size;
+    for (uint16_t i = 0; i < count; i++) {
+        if (p + 46 > end || le32(b + p) != 0x02014b50) { *problem = @"the zip is damaged"; return nil; }
+        uint16_t made = le16(b + p + 4), flags = le16(b + p + 8), method = le16(b + p + 10);
+        uint16_t name_len = le16(b + p + 28), extra_len = le16(b + p + 30), comment_len = le16(b + p + 32);
+        uint32_t external = le32(b + p + 38);
+        if (p + 46 + name_len + extra_len + comment_len > end) { *problem = @"the zip is damaged"; return nil; }
         SPZipEntry *e = [SPZipEntry new];
-        e->file = file; e->start = start; e->packed = packed; e->plain = plain; e->method = method; e->crc = crc;
+        e.crc = le32(b + p + 16);
+        e.csize = le32(b + p + 20);
+        e.usize = le32(b + p + 24);
+        e.local = le32(b + p + 42);
+        e.method = method;
+        e.name = [[NSString alloc] initWithBytes:b + p + 46 length:name_len encoding:NSUTF8StringEncoding];
+        p += 46 + name_len + extra_len + comment_len;
+        if (!e.name) { *problem = @"a name in the zip isn't UTF-8"; return nil; }
+        NSString *why = unsafe_name(e.name);
+        if (!why && (made >> 8) == 3 && ((external >> 16) & S_IFMT) == S_IFLNK) why = @"a symlink";
+        if (!why && (flags & 1)) why = @"an encrypted file";
+        if (!why && (e.csize == 0xFFFFFFFF || e.usize == 0xFFFFFFFF || e.local == 0xFFFFFFFF)) why = @"a zip64 entry";
+        if (!why && method != 0 && method != 8) why = [NSString stringWithFormat:@"compression method %u", method];
+        if (why) { *problem = [NSString stringWithFormat:@"the zip has %@ (%@)", why, e.name]; return nil; }
+        if ((unpacked += e.usize) > max_unpacked) { *problem = @"the zip unpacks to more than 1 GB"; return nil; }
         [entries addObject:e];
     }
-    if (at != end) return nil;
-    NSArray<NSString *> *folders = names;
-    if (!folders) {
-        NSMutableOrderedSet<NSString *> *found = [NSMutableOrderedSet orderedSet];
-        for (SPZipEntry *e in entries) [found addObject:[e->file componentsSeparatedByString:@"/"].firstObject];
-        if (!found.count || found.count > sp_folders_max) return nil;
-        folders = found.array;
-    }
-    for (NSString *name in folders) {
-        BOOL toc = NO;
-        for (SPZipEntry *e in entries) if (is_toc(e->file, name)) { toc = YES; break; }
-        if (!toc) return nil;
-    }
-    return [entries sortedArrayUsingComparator:^NSComparisonResult(SPZipEntry *a, SPZipEntry *b) {
-        return [a->file compare:b->file];
-    }];
+    return entries;
 }
 
-// One entry's bytes, inflated and checked against its size and CRC; nil when they don't match.
-static NSData *inflate_entry(NSData *zip, SPZipEntry *e) {
-    const uint8_t *p = zip.bytes;
-    NSMutableData *out = [NSMutableData dataWithLength:MAX(e->plain, 1)];
-    if (e->method == 0) {
-        if (e->plain) memcpy(out.mutableBytes, p + e->start, e->plain);
+// An entry's bytes, its size and CRC checked; nil and *problem if they're wrong.
+static NSData *zip_data(NSData *zip, SPZipEntry *e, NSString **problem) {
+    const uint8_t *b = zip.bytes;
+    uint64_t at = e.local;
+    if (at + 30 > zip.length || le32(b + at) != 0x04034b50) { *problem = [@"the zip is damaged at " stringByAppendingString:e.name]; return nil; }
+    at += 30 + le16(b + at + 26) + le16(b + at + 28);
+    if (at + e.csize > zip.length) { *problem = [@"the zip is cut short at " stringByAppendingString:e.name]; return nil; }
+    NSData *out = nil;
+    if (e.method == 0) {
+        if (e.csize == e.usize) out = [zip subdataWithRange:NSMakeRange((NSUInteger)at, e.csize)];
     } else {
+        NSMutableData *buf = [NSMutableData dataWithLength:e.usize];
         z_stream z = {0};
-        if (inflateInit2(&z, -MAX_WBITS) != Z_OK) return nil;
-        z.next_in = (Bytef *)p + e->start; z.avail_in = (uInt)e->packed;
-        z.next_out = out.mutableBytes; z.avail_out = (uInt)out.length;
-        int status = inflate(&z, Z_FINISH);
-        BOOL valid = status == Z_STREAM_END && z.total_out == e->plain && z.total_in == e->packed;
-        inflateEnd(&z);
-        if (!valid) return nil;
+        if (inflateInit2(&z, -MAX_WBITS) == Z_OK) {
+            z.next_in = (Bytef *)b + at;
+            z.avail_in = e.csize;
+            z.next_out = buf.mutableBytes;
+            z.avail_out = e.usize;
+            int r = inflate(&z, Z_FINISH);
+            // An empty entry may end its stream with no output room at all (Z_BUF_ERROR on a zero-length buffer).
+            if ((r == Z_STREAM_END || (r == Z_BUF_ERROR && !e.usize)) && z.total_out == e.usize) out = buf;
+            inflateEnd(&z);
+        }
     }
-    out.length = e->plain;
-    if (crc32(0, out.bytes, (uInt)out.length) != e->crc) return nil;
+    if (out && (uint32_t)crc32(0, out.bytes, (uInt)out.length) != e.crc) out = nil;
+    if (!out) *problem = [@"the zip is damaged at " stringByAppendingString:e.name];
     return out;
 }
 
-// What a finished install left: the package's digest and size, then each file's size and path. A launch
-// whose cache and files still match it touches nothing else, so OpenMap's 589 MB aren't reread and
-// inflated every start; a missing or resized file, or a changed cache, falls back to the full check.
-static NSString *install_record(NSString *sha, NSUInteger zipSize, NSArray<SPZipEntry *> *entries) {
-    NSMutableString *s = [NSMutableString stringWithFormat:@"%@\n%lu\n", sha, (unsigned long)zipSize];
-    for (SPZipEntry *e in entries) [s appendFormat:@"%lu\t%@\n", (unsigned long)e->plain, e->file];
-    return s;
+// ---- TOCs
+
+// A TOC's "## Name: value" fields, by lowercased name.
+static NSDictionary<NSString *, NSString *> *toc_fields(NSData *data) {
+    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
+                     ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+    NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+    for (NSString *raw in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\uFEFF \t"]];
+        if (![line hasPrefix:@"##"]) continue;
+        NSRange colon = [line rangeOfString:@":"];
+        if (colon.location == NSNotFound) continue;
+        NSString *key = [[line substringWithRange:NSMakeRange(2, colon.location - 2)]
+                         stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString;
+        NSString *value = [[line substringFromIndex:NSMaxRange(colon)] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (key.length && !fields[key]) fields[key] = value;
+    }
+    return fields;
 }
 
-static BOOL still_installed(NSString *record, NSString *cache, NSString *sha, NSString *root) {
-    NSString *saved = [NSString stringWithContentsOfFile:record encoding:NSUTF8StringEncoding error:nil];
-    NSArray<NSString *> *lines = [saved componentsSeparatedByString:@"\n"];
-    NSFileManager *fm = NSFileManager.defaultManager;
-    if (lines.count < 3 || ![lines[0] isEqual:sha]) return NO;
-    if ([[fm attributesOfItemAtPath:cache error:nil] fileSize] != (unsigned long long)lines[1].longLongValue) return NO;
-    for (NSUInteger i = 2; i < lines.count; i++) {
-        if (!lines[i].length) continue;
-        NSArray<NSString *> *f = [lines[i] componentsSeparatedByString:@"\t"];
-        if (f.count != 2) return NO;
-        NSDictionary *a = [fm attributesOfItemAtPath:[root stringByAppendingPathComponent:f[1]] error:nil];
-        if (![a[NSFileType] isEqual:NSFileTypeRegular] || a.fileSize != (unsigned long long)f[0].longLongValue) return NO;
-    }
-    return YES;
+// The numbers in a field ("11509, 120105").
+static NSArray<NSNumber *> *numbers(NSString *text) {
+    NSMutableArray *out = [NSMutableArray array];
+    NSScanner *s = [NSScanner scannerWithString:text ?: @""];
+    s.charactersToBeSkipped = [NSCharacterSet.decimalDigitCharacterSet invertedSet];
+    NSInteger n;
+    while ([s scanInteger:&n]) [out addObject:@(n)];
+    return out;
 }
 
-// One package: `label` names it in the launcher's log.
-static BOOL install_package(NSString *label, NSString *cache, NSString *game, NSURL *url, NSString *sha256,
-                            NSArray<NSString *> *names, SPFetch fetch, NSString **line) {
-    NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *root = [game.stringByResolvingSymlinksInPath stringByAppendingPathComponent:@"Interface/AddOns"];
-    // One record per game: the caches are shared, and Questie's one ZIP installs into four games.
-    NSString *record = [cache stringByAppendingFormat:@".%@.installed", game.lastPathComponent];
-    if (still_installed(record, cache, sha256, root)) {
-        *line = [NSString stringWithFormat:@"addons: %@ cached, up to date", label];
-        return YES;
-    }
-    NSString *problem = nil;
-    NSData *zip = [NSData dataWithContentsOfFile:cache options:NSDataReadingMappedIfSafe error:nil];
-    BOOL downloaded = !matches(zip, sha256);
-    if (downloaded) zip = fetch(url, NSMakeRange(0, 0), &problem);
-    if (!matches(zip, sha256)) {
-        *line = [NSString stringWithFormat:@"addons: %@ unavailable (%@); will retry next launch", label, problem ?: @"package checksum mismatch"];
-        return NO;
-    }
-    NSArray<SPZipEntry *> *entries = zip_entries(zip, names);
-    BOOL whole = entries != nil;
-    // Every file is checked before any is written, so a bad package leaves the game as it was. One at a
-    // time: each is inflated, checked, and dropped.
-    for (SPZipEntry *e in entries) @autoreleasepool { if (!inflate_entry(zip, e)) { whole = NO; break; } }
-    if (!whole) { *line = [NSString stringWithFormat:@"addons: %@ package is invalid", label]; return NO; }
-    if (downloaded) {
-        [fm createDirectoryAtPath:cache.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-        if (![zip writeToFile:cache atomically:YES]) { *line = [NSString stringWithFormat:@"addons: couldn't cache %@", label]; return NO; }
-        // From here, the mapped cache rather than the download's copy in memory.
-        zip = [NSData dataWithContentsOfFile:cache options:NSDataReadingMappedIfSafe error:nil];
-        if (!matches(zip, sha256)) { *line = [NSString stringWithFormat:@"addons: couldn't cache %@", label]; return NO; }
-    }
-    for (SPZipEntry *e in entries) {
-        // Check every component before writing. Resolving a whole path misses links when the leaf
-        // doesn't exist yet, precisely the case on a first install or when repairing a missing file.
-        NSString *path = game;
-        for (NSString *part in [[@"Interface/AddOns" stringByAppendingPathComponent:e->file] componentsSeparatedByString:@"/"]) {
-            path = [path stringByAppendingPathComponent:part];
-            if ([[fm attributesOfItemAtPath:path error:nil][NSFileType] isEqual:NSFileTypeSymbolicLink]) {
-                *line = [NSString stringWithFormat:@"addons: %@ destination contains a symbolic link", label]; return NO;
+// WoW reads Dependencies, RequiredDeps, and any field starting with Dep as required.
+static NSArray<NSString *> *toc_requires(NSDictionary<NSString *, NSString *> *fields) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *key in fields)
+        if ([key isEqual:@"dependencies"] || [key isEqual:@"requireddeps"] || [key hasPrefix:@"dep"])
+            for (NSString *d in [fields[key] componentsSeparatedByString:@","]) {
+                NSString *name = [d stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                if (name.length) [out addObject:name];
             }
+    return out;
+}
+
+// A TOC's text without WoW's color and texture escapes (|cffrrggbb, |r, |T...|t).
+static NSString *plain(NSString *s) {
+    if (!s) return nil;
+    NSString *out = [s stringByReplacingOccurrencesOfString:@"\\|c[0-9A-Fa-f]{8}|\\|r|\\|T[^|]*\\|t" withString:@""
+                                                    options:NSRegularExpressionSearch range:NSMakeRange(0, s.length)];
+    out = [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    return out.length ? out : nil;
+}
+
+static NSArray<NSString *> *case_sorted(NSSet<NSString *> *set) {
+    return [set.allObjects sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)];
+}
+
+NSArray<NSDictionary *> *sp_zip_addon_folders(NSData *zip, NSArray<NSNumber *> **interfaces_out, NSArray<NSString *> **requires_out,
+                                              NSString **problem) {
+    NSArray<SPZipEntry *> *entries = zip_entries(zip, problem);
+    if (!entries) return nil;
+    NSMutableSet<NSString *> *tops = [NSMutableSet set];
+    for (SPZipEntry *e in entries) {
+        NSRange slash = [e.name rangeOfString:@"/"];
+        if (slash.location != NSNotFound) [tops addObject:[e.name substringToIndex:slash.location]];
+    }
+    NSMutableArray<NSDictionary *> *folders = [NSMutableArray array];
+    NSMutableArray<SPZipEntry *> *tocs = [NSMutableArray array];
+    for (NSString *top in case_sorted(tops)) {
+        NSString *prefix = [top stringByAppendingString:@"/"];
+        BOOL addon = NO;
+        for (SPZipEntry *e in entries) {
+            NSString *rest = [e.name hasPrefix:prefix] ? [e.name substringFromIndex:prefix.length] : nil;
+            if (![rest hasSuffix:@".toc"] || [rest containsString:@"/"]) continue;
+            [tocs addObject:e];
+            if ([rest.stringByDeletingPathExtension hasPrefix:top]) addon = YES;
+        }
+        if (!addon) continue;
+        if (!folder_name_ok(top)) { *problem = [NSString stringWithFormat:@"the zip has a folder WoW can't load (%@)", top]; return nil; }
+        [folders addObject:@{@"name": top, @"path": prefix}];
+    }
+    if (!folders.count) { *problem = @"the zip has no addon folder (one with a TOC named after it)"; return nil; }
+    NSMutableSet<NSNumber *> *interfaces = [NSMutableSet set];
+    NSMutableSet<NSString *> *deps = [NSMutableSet set], *inside = [NSMutableSet set];
+    for (NSDictionary *f in folders) [inside addObject:[f[@"name"] lowercaseString]];
+    for (SPZipEntry *e in tocs) {
+        if (![inside containsObject:[e.name componentsSeparatedByString:@"/"][0].lowercaseString]) continue;
+        NSData *data = zip_data(zip, e, problem);
+        if (!data) return nil;
+        NSDictionary *fields = toc_fields(data);
+        [interfaces addObjectsFromArray:numbers(fields[@"interface"])];
+        for (NSString *d in toc_requires(fields))
+            if (![inside containsObject:d.lowercaseString]) [deps addObject:d];
+    }
+    if (interfaces_out) *interfaces_out = [interfaces.allObjects sortedArrayUsingSelector:@selector(compare:)];
+    if (requires_out) *requires_out = case_sorted(deps);
+    return folders;
+}
+
+BOOL sp_zip_unpack(NSData *zip, NSArray<NSDictionary *> *folders, NSString *into, NSString **problem) {
+    for (NSDictionary *f in folders) {
+        if (![f isKindOfClass:NSDictionary.class]) { *problem = @"its folders can't be read"; return NO; }
+        NSString *name = f[@"name"], *path = f[@"path"];
+        if (!folder_name_ok(name) || ours(name)) {
+            *problem = [NSString stringWithFormat:@"it names a folder that can't be installed (%@)", name];
+            return NO;
+        }
+        if (![path isKindOfClass:NSString.class] || ![path hasSuffix:@"/"] || unsafe_name(path)) {
+            *problem = [NSString stringWithFormat:@"it names an unsafe path for %@", name];
+            return NO;
         }
     }
-    NSUInteger written = 0;
-    for (SPZipEntry *e in entries) @autoreleasepool {
-        NSString *dest = [root stringByAppendingPathComponent:e->file];
-        NSData *bytes = inflate_entry(zip, e);
-        if (!bytes) { *line = [NSString stringWithFormat:@"addons: %@ package is invalid", label]; return NO; }
-        // Unchanged files keep their dates: a size check first, so most comparisons read nothing.
-        if ([[fm attributesOfItemAtPath:dest error:nil] fileSize] == e->plain &&
-            [[NSData dataWithContentsOfFile:dest options:NSDataReadingMappedIfSafe error:nil] isEqual:bytes]) continue;
-        [fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-        if (![bytes writeToFile:dest atomically:YES]) {
-            *line = [NSString stringWithFormat:@"addons: couldn't write %@", e->file]; return NO;
-        }
-        written++;
-    }
-    [install_record(sha256, zip.length, entries) writeToFile:record atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    *line = [NSString stringWithFormat:@"addons: %@ %@, wrote %lu files", label, downloaded ? @"downloaded" : @"cached", (unsigned long)written];
-    return YES;
-}
-
-BOOL sp_addon_download(NSString *cache, NSString *game, NSURL *url, NSString *sha256,
-                       NSArray<NSString *> *names, SPFetch fetch, NSString **line) {
-    return install_package(@"Bagnon", cache, game, url, sha256, names, fetch, line);
-}
-
-// The default addons, each pinned to one publisher file by URL and SHA-256 (keep the two together when
-// updating a pin), for the flavors its own TOCs list. `added` ones aren't Defaults: they're put in the Added
-// list once instead (sp_addon_links_seed), already pinned, where they can be switched off or deleted like any
-// link. Checked 2026-12-06: every TOC here lists Forever's 16001; the five-flavor ones list Classic Era's 11509, Anniversary's 20506, MoP Classic's 50504, and
-// Retail's 120105 too.
-static NSArray<NSDictionary *> *sp_default_addons(void) {
-    NSArray *five = @[@"classic_era", @"anniversary", @"classic", @"retail", @"forever"];
-    return @[
-        // CurseForge file 9546609, published by Jaliborc.
-        @{@"label": @"Bagnon", @"file": @"Bagnon-12.1.9.zip",
-          @"url": @"https://edge.forgecdn.net/files/9546/609/Bagnon-12.1.9.zip",
-          @"sha256": @"18d274f99ff3ca02cb73947b5e36c13fea555fb5a65f2bfc443e064ac15c0847",
-          @"names": @[@"BagBrother", @"Bagnon", @"Bagnon_Bank", @"Bagnon_Config", @"Bagnon_GuildBank"], @"flavors": five},
-        // CurseForge file 9950251 (Auctionator 358).
-        @{@"label": @"Auctionator", @"file": @"Auctionator-358.zip",
-          @"url": @"https://edge.forgecdn.net/files/9950/251/Auctionator-358.zip",
-          @"sha256": @"32069dccc7d69e2398a1f601a7f45b90d20fee93b4fc16e2637757851e42853d",
-          @"names": @[@"Auctionator"], @"flavors": five},
-        // CurseForge file 9945198 (HealBot Continued 26.12.01).
-        @{@"added": @YES, @"label": @"HealBot", @"file": @"HealBot_26.12.01.zip",
-          @"url": @"https://edge.forgecdn.net/files/9945/198/HealBot_26.12.01.zip",
-          @"sha256": @"8f9ba23f6b503762bf0f20988ffb7e7b771f91343e62f196943ed22356e45f40",
-          @"names": @[@"HealBot", @"HealBot_ExtraSkins", @"HealBot_Tips"], @"flavors": five},
-        // RestedXP's own GitHub release (RestedXP/RXPGuides v4.11.42): the free addon and its free guides.
-        @{@"added": @YES, @"label": @"RestedXP Guides", @"file": @"RXPGuides-v4.11.42.zip",
-          @"url": @"https://github.com/RestedXP/RXPGuides/releases/download/v4.11.42/RXPGuides-v4.11.42.zip",
-          @"sha256": @"13a80aba7edcbaa7252477f4f9fc07f52bee8649b996bb8cf115cefb82c3376d",
-          @"names": @[@"RXPGuides"], @"flavors": five},
-        // CurseForge file 10080907 (OneForAll - Forever 6.10.0, by Smoergi): Forever only.
-        @{@"label": @"OneForAll", @"file": @"OneForAll-6.10.0.zip",
-          @"url": @"https://edge.forgecdn.net/files/10080/907/OneForAll-6.10.0.zip",
-          @"sha256": @"5d1af792cd9e16d8f606b4b7972c4e649f73ee40da40d333e779dd60c6ac464b",
-          @"names": @[@"OneForAll"], @"flavors": @[@"forever"]},
-        // CurseForge file 10108681 (Layer-Swap 1.14.75, by Adam5288): one zip whose TOCs list Forever,
-        // Classic Era, and Anniversary. /ls swaps layer; it hosts swaps for others from login until
-        // turned off. Its license allows installing, not redistributing, so each device fetches the
-        // author's file from CurseForge.
-        @{@"label": @"Layer-Swap", @"file": @"LayerSwap-1.14.75.zip",
-          @"url": @"https://edge.forgecdn.net/files/10108/681/LayerSwap-1.14.75.zip",
-          @"sha256": @"fce733ebd7dd018ad1b9fa8ad3a155eea9745342b0f0323bd9ed6c304ab8cc67",
-          @"names": @[@"LayerSwap"], @"flavors": @[@"classic_era", @"anniversary", @"forever"]},
-        // CurseForge file 10116096 (BetterSwingTimer v0.1.30-forever, by MrGank): Forever only, a
-        // visual layer over Forever's native swing timer. All rights reserved, so each device fetches
-        // the author's file from CurseForge.
-        @{@"added": @YES, @"label": @"BetterSwingTimer", @"file": @"BetterSwingTimer-v0.1.30-forever.zip",
-          @"url": @"https://edge.forgecdn.net/files/10116/96/BetterSwingTimer-v0.1.30-forever.zip",
-          @"sha256": @"017713682e3efa1e9bcc7fd854ce78cdc0513a9517c91dc38468806120686c25",
-          @"names": @[@"BetterSwingTimer"], @"flavors": @[@"forever"]},
-        // CurseForge file 10015310 (Hide Quest Tracker 1.0.1): Forever only. Hides the default quest
-        // objectives tracker; /hqt (a chat shortcut) toggles it. All rights reserved, so each device
-        // fetches the author's file from CurseForge.
-        @{@"label": @"Hide Quest Tracker", @"file": @"HideQuestTracker1.0.1.zip",
-          @"url": @"https://edge.forgecdn.net/files/10015/310/HideQuestTracker1.0.1.zip",
-          @"sha256": @"d9f7b13f92353ebebd925701a54be9132ae67aa24b130aa65b1c009770e1d7af",
-          @"names": @[@"HideQuestTracker"], @"flavors": @[@"forever"]},
-        // CurseForge file 10171712 (SpellActivationOverlay 3.1.4, Forever build, by Ennvina, MIT):
-        // proc alerts around the character, like later expansions' spell activation overlays.
-        @{@"added": @YES, @"label": @"SpellActivationOverlay", @"file": @"SpellActivationOverlay-3.1.4-forever.zip",
-          @"url": @"https://edge.forgecdn.net/files/10171/712/SpellActivationOverlay-3.1.4-forever.zip",
-          @"sha256": @"c86c33fe2617366b17071df40b198f53b479309399e4807529a36d76a8a2e3a0",
-          @"names": @[@"SpellActivationOverlay"], @"flavors": @[@"forever"]},
-        // CurseForge file 10087502 (ShieldBoard 1.6.2, by Billie_Jeanne, MIT): Forever only; /sboard.
-        @{@"added": @YES, @"label": @"ShieldBoard", @"file": @"ShieldBoard-1.6.2.zip",
-          @"url": @"https://edge.forgecdn.net/files/10087/502/ShieldBoard-1.6.2.zip",
-          @"sha256": @"b838870fde9aa79595699c62fec7022f4030a9c9352b77598270d033e7e3f65a",
-          @"names": @[@"ShieldBoard"], @"flavors": @[@"forever"]},
-        // CurseForge file 9791446 (Arcane Blast Bar 1.1, by Zixlar): Forever only; /abb. All rights
-        // reserved, so each device fetches the author's file from CurseForge.
-        @{@"added": @YES, @"label": @"Arcane Blast Bar", @"file": @"ArcaneBlastBar-1.1.zip",
-          @"url": @"https://edge.forgecdn.net/files/9791/446/ArcaneBlastBar-1.1.zip",
-          @"sha256": @"56c50f8c4109633ccc531cd913dd8ab7d0ee4d0dd8c9b8e529de78ed3e762ff2",
-          @"names": @[@"ArcaneBlastBar"], @"flavors": @[@"forever"]},
-        // CurseForge file 9957885 (Right click mage scrolls 1.0.1, by prokn4h, MIT): Forever only;
-        // right-click a mage scroll to comprehend it.
-        @{@"added": @YES, @"label": @"Right Click Mage Scrolls", @"file": @"RightClickMageScrolls-1.0.1.zip",
-          @"url": @"https://edge.forgecdn.net/files/9957/885/RightClickMageScrolls-1.0.1.zip",
-          @"sha256": @"dd915aa69cff80fe8af8f4016c239fce5ef6f770c1ec13fccaa78f33c3ec1559",
-          @"names": @[@"RightClickMageScrolls"], @"flavors": @[@"forever"]},
-        // CurseForge file 10189522 (Questie v12.19.1, GPLv3): one zip whose TOCs cover Classic Era
-        // (11509), TBC Anniversary (20506), MoP Classic (50504), and Forever (16001); none for Retail.
-        // QuestieTrace is its companion folder and ships in the same zip.
-        @{@"label": @"Questie", @"file": @"Questie-v12.19.1.zip",
-          @"url": @"https://edge.forgecdn.net/files/10189/522/Questie-v12.19.1.zip",
-          @"sha256": @"3285e91c5d96f8b12f36fb4bce59e7fc3019deaf21fecc66b5c4082c1cdf1ba5",
-          @"names": @[@"Questie", @"QuestieTrace"], @"flavors": @[@"classic_era", @"anniversary", @"classic", @"forever"]},
-        // CurseForge files 10052842 and 10052848 (OpenMap v0.8.17, by jigrobbulus, MIT): a seamless,
-        // zoomable world map; /openmap. The author ships one zip per game, so Forever and Retail each
-        // get their own (TOCs 16001 and 120105), under the same folder name.
-        @{@"label": @"OpenMap", @"file": @"OpenMap-v0.8.17-forever.zip",
-          @"url": @"https://edge.forgecdn.net/files/10052/842/OpenMap-v0.8.17-forever.zip",
-          @"sha256": @"475a4fd1e8409d91e769068452ed0053d74726df003b23534c064250e5afafee",
-          @"names": @[@"OpenMap"], @"flavors": @[@"forever"]},
-        @{@"label": @"OpenMap", @"file": @"OpenMap-v0.8.17-retail.zip",
-          @"url": @"https://edge.forgecdn.net/files/10052/848/OpenMap-v0.8.17-retail.zip",
-          @"sha256": @"489df8a177be1e60180c3d42f8268a778550bd1379f36cd88d04a003a8269243",
-          @"names": @[@"OpenMap"], @"flavors": @[@"retail"]},
-    ];
-}
-
-// The app's own addons (sp_addons_place) are never a link's or the catalog's to write or remove.
-static BOOL is_own_addon(NSString *name) {
-    return [@[@"SPMovie", @"SPHover", @"SPTouchBars"] containsObject:name];
-}
-
-// A folder name a record or a link may name: one path component, nothing hidden or relative.
-static BOOL is_folder_name(id name) {
-    return [name isKindOfClass:NSString.class] && [name length] && [name length] <= 128 && ![name hasPrefix:@"."] &&
-           ![name containsString:@"/"] && ![name containsString:@"\\"] && ![name containsString:@"\0"] && !is_own_addon(name);
-}
-
-static NSString *record_path(NSString *cache, NSString *game) {
-    return [cache stringByAppendingFormat:@".%@.installed", game.lastPathComponent];
-}
-
-NSArray<NSString *> *sp_addon_catalog(NSString *flavor) {
-    NSMutableOrderedSet<NSString *> *labels = [NSMutableOrderedSet orderedSet];
-    for (NSDictionary *a in sp_default_addons()) if ([a[@"flavors"] containsObject:flavor]) {
-        if (![a[@"added"] boolValue]) [labels addObject:a[@"label"]];
-    }
-    return labels.array;
-}
-
-NSString *sp_addon_source(NSString *url) {
-    NSString *host = [NSURL URLWithString:[url stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]].host.lowercaseString;
-    if ([host hasSuffix:@"forgecdn.net"] || [host hasSuffix:@"curseforge.com"]) return @"CurseForge";
-    if ([host isEqual:@"github.com"]) return @"GitHub";
-    return host ?: @"";
-}
-
-NSString *sp_addon_catalog_source(NSString *label) {
-    for (NSDictionary *a in sp_default_addons()) if ([a[@"label"] isEqual:label]) return sp_addon_source(a[@"url"]);
-    return @"";
-}
-
-void sp_addon_links_seed(NSUserDefaults *defaults, NSString *flavor) {
-    NSString *seededKey = [@"sp_addon_links_seeded_" stringByAppendingString:flavor];
-    if ([defaults boolForKey:seededKey]) return;
-    NSString *linksKey = [@"sp_addon_links_" stringByAppendingString:flavor];
-    NSMutableArray *links = [NSMutableArray arrayWithArray:[defaults arrayForKey:linksKey] ?: @[]];
-    NSMutableSet<NSString *> *urls = [NSMutableSet set];
-    for (NSDictionary *link in links) if ([link isKindOfClass:NSDictionary.class] && [link[@"url"] isKindOfClass:NSString.class]) [urls addObject:link[@"url"]];
-    // What the person chose about these while they were Defaults carries over: off stays off, deleted stays gone.
-    NSArray *off = [defaults arrayForKey:[@"sp_addons_off_" stringByAppendingString:flavor]] ?: @[];
-    NSArray *deleted = [defaults arrayForKey:[@"sp_addons_deleted_" stringByAppendingString:flavor]] ?: @[];
-    for (NSDictionary *a in sp_default_addons()) {
-        if (![a[@"added"] boolValue] || ![a[@"flavors"] containsObject:flavor] || [urls containsObject:a[@"url"]] ||
-            [deleted containsObject:a[@"label"]]) continue;
-        // Already pinned, under the file name it had as a Default, so its cache and record carry over and
-        // nothing downloads again.
-        [links addObject:@{@"label": a[@"label"], @"url": a[@"url"], @"sha256": a[@"sha256"], @"names": a[@"names"],
-                            @"file": a[@"file"], @"enabled": @(![off containsObject:a[@"label"]])}];
-    }
-    [defaults setObject:links forKey:linksKey];
-    [defaults setBool:YES forKey:seededKey];
-}
-
-BOOL sp_addon_uninstall(NSString *cache, NSString *game, NSArray<NSString *> *names, NSString **line) {
+    NSArray<SPZipEntry *> *entries = zip_entries(zip, problem);
+    if (!entries) return NO;
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *root = [game stringByAppendingPathComponent:@"Interface/AddOns"];
-    // Interface and AddOns themselves must be real folders, so a removal can't land outside the game.
-    for (NSString *dir in @[[game stringByAppendingPathComponent:@"Interface"], root])
-        if ([[fm attributesOfItemAtPath:dir error:nil][NSFileType] isEqual:NSFileTypeSymbolicLink]) {
-            *line = @"addons: AddOns is a symbolic link; nothing removed"; return NO;
+    for (NSDictionary *f in folders) {
+        NSString *path = f[@"path"], *dir = [into stringByAppendingPathComponent:f[@"name"]];
+        if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil]) {
+            *problem = [@"couldn't make a folder for " stringByAppendingString:f[@"name"]];
+            return NO;
         }
-    NSUInteger removed = 0;
-    for (NSString *name in names) {
-        if (!is_folder_name(name)) continue;
-        // removeItemAtPath: on a link removes the link, never what it points to.
-        if ([fm removeItemAtPath:[root stringByAppendingPathComponent:name] error:nil]) removed++;
+        NSUInteger files = 0;
+        for (SPZipEntry *e in entries) {
+            if (![e.name hasPrefix:path] || e.name.length == path.length) continue;
+            NSString *dest = [dir stringByAppendingPathComponent:[e.name substringFromIndex:path.length]];
+            if ([e.name hasSuffix:@"/"]) {
+                [fm createDirectoryAtPath:dest withIntermediateDirectories:YES attributes:nil error:nil];
+                continue;
+            }
+            NSData *data = zip_data(zip, e, problem);
+            if (!data) return NO;
+            [fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+            if (![data writeToFile:dest options:0 error:nil]) {
+                *problem = [@"couldn't write " stringByAppendingString:e.name];
+                return NO;
+            }
+            files++;
+        }
+        if (!files) {
+            *problem = [NSString stringWithFormat:@"it has nothing for %@", f[@"name"]];
+            return NO;
+        }
     }
-    [fm removeItemAtPath:record_path(cache, game) error:nil];
-    *line = [NSString stringWithFormat:@"addons: removed %lu of %@", (unsigned long)removed, [names componentsJoinedByString:@", "]];
     return YES;
 }
 
-NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *flavor, NSSet<NSString *> *off,
-                                  NSSet<NSString *> *taken, SPFetch fetch, NSMutableDictionary<NSString *, NSString *> *status) {
-    NSMutableArray<NSString *> *lines = [NSMutableArray array];
-    for (NSDictionary *a in sp_default_addons()) {
-        if (![a[@"flavors"] containsObject:flavor] || [a[@"added"] boolValue]) continue;
-        NSString *line = nil, *zip = [cache stringByAppendingPathComponent:a[@"file"]];
-        // A link that installs the same folders wins: otherwise each launch would rewrite the other's files. First,
-        // so switching this one off can't delete the folders the link just wrote.
-        if ([taken intersectsSet:[NSSet setWithArray:a[@"names"]]]) {
-            [lines addObject:[NSString stringWithFormat:@"addons: %@ skipped, a link installs it", a[@"label"]]];
-            status[a[@"label"]] = @"Replaced by an added link";
-            continue;
-        }
-        // Off in Settings: what this package installed (its record says so) is removed once, then nothing.
-        // A folder never installed by it, say one copied in by hand, has no record and stays.
-        if ([off containsObject:a[@"label"]]) {
-            if ([NSFileManager.defaultManager fileExistsAtPath:record_path(zip, game)]) sp_addon_uninstall(zip, game, a[@"names"], &line);
-            else line = [NSString stringWithFormat:@"addons: %@ off", a[@"label"]];
-            status[a[@"label"]] = @"Off";
-            [lines addObject:line];
-            continue;
-        }
-        BOOL ok = install_package(a[@"label"], zip, game, [NSURL URLWithString:a[@"url"]], a[@"sha256"], a[@"names"], fetch, &line);
-        // OpenMap's two packages share a label but never a game, so one status each.
-        status[a[@"label"]] = ok ? @"Installed" : @"Couldn't install; trying again next start";
-        if (line) [lines addObject:line];
-    }
-    return lines.count ? [lines componentsJoinedByString:@"\n"] : @"addons: no default addons for this game";
-}
+// ---- the catalog
 
-// ---- addons added by link
-
-// Where a pasted link may point: CurseForge's file servers, the download link behind Try Again (or "click here") on a
-// curseforge.com file's download page (it redirects to those servers: the website, not CurseForge's
-// keyed developer API), or a GitHub release's asset. HTTPS only.
-NSURL *sp_addon_link_url(NSString *text, NSString **problem) {
-    NSString *trimmed = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSURLComponents *c = [NSURLComponents componentsWithString:trimmed];
-    NSString *host = c.host.lowercaseString, *path = c.path ?: @"";
-    if (!c || ![c.scheme.lowercaseString isEqual:@"https"] || !host.length || c.user || c.password || c.port) {
-        *problem = @"Paste an https:// link."; return nil;
-    }
-    NSRegularExpression *curseforge = [NSRegularExpression regularExpressionWithPattern:@"^/api/v1/mods/[0-9]+/files/[0-9]+/download/?$" options:0 error:nil];
-    NSRegularExpression *github = [NSRegularExpression regularExpressionWithPattern:@"^/[^/]+/[^/]+/releases/download/[^/]+/[^/]+\\.zip$"
-                                                                            options:NSRegularExpressionCaseInsensitive error:nil];
-    NSRange all = NSMakeRange(0, path.length);
-    BOOL ok = (([host isEqual:@"edge.forgecdn.net"] || [host isEqual:@"mediafilez.forgecdn.net"]) &&
-               [path hasPrefix:@"/files/"] && [path.lowercaseString hasSuffix:@".zip"]) ||
-              ([host isEqual:@"www.curseforge.com"] && [curseforge numberOfMatchesInString:path options:0 range:all]) ||
-              ([host isEqual:@"github.com"] && [github numberOfMatchesInString:path options:0 range:all]);
-    if (!ok) {
-        *problem = [host hasSuffix:@"curseforge.com"]
-            ? @"That's a CurseForge page, not its download. Tap Download, then the down-arrow button; close Safari's download popup, and press and hold Try Again to copy its link."
-            : @"Use a CurseForge download link (www.curseforge.com/api/v1/mods/…/download or edge.forgecdn.net/files/…) or a GitHub release's .zip.";
+NSDictionary *sp_addons_catalog(NSData *json, NSString **problem) {
+    id d = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:nil] : nil;
+    if (![d isKindOfClass:NSDictionary.class] || ![d[@"addons"] isKindOfClass:NSArray.class]) {
+        *problem = @"The addon catalog couldn't be read.";
         return nil;
     }
-    c.fragment = nil;
-    return c.URL;
+    if (![d[@"schema"] isEqual:@1]) {
+        *problem = @"The addon catalog needs a newer Slashplayed.";
+        return nil;
+    }
+    return d;
 }
 
-NSDictionary *sp_addon_link_place(NSString *cache, NSString *game, NSDictionary *link, SPFetch fetch, NSString **line) {
-    NSMutableDictionary *out = [link mutableCopy];
-    NSString *problem = nil;
-    NSURL *url = [link[@"url"] isKindOfClass:NSString.class] ? sp_addon_link_url(link[@"url"], &problem) : nil;
-    if (!url) {
-        out[@"status"] = problem ?: @"Not a link";
-        *line = [NSString stringWithFormat:@"addons: link refused (%@)", out[@"status"]];
-        return out;
+NSArray<NSDictionary *> *sp_addons_offered(NSDictionary *catalog, NSString *flavor) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *a in catalog[@"addons"]) {
+        if (![a isKindOfClass:NSDictionary.class] || ![a[@"id"] isKindOfClass:NSString.class]) continue;
+        for (NSDictionary *f in a[@"files"])
+            if ([f isKindOfClass:NSDictionary.class] && [f[@"flavors"] isKindOfClass:NSArray.class] && [f[@"flavors"] containsObject:flavor]) {
+                NSMutableDictionary *e = [a mutableCopy];
+                e[@"file"] = f;
+                e[@"source"] = @"catalog";
+                if (![e[@"name"] isKindOfClass:NSString.class]) e[@"name"] = a[@"id"];
+                [out addObject:e];
+                break;
+            }
     }
-    NSString *sha = link[@"sha256"];
-    NSArray *names = link[@"names"];
-    BOOL pinned = [sha isKindOfClass:NSString.class] && sha.length == 64 && [names isKindOfClass:NSArray.class] && [names count];
-    for (id name in pinned ? names : @[]) if (!is_folder_name(name)) pinned = NO;
-    // Switched off in Settings: what it installed goes (once: the record says it's there), and nothing's fetched.
-    if ([link[@"enabled"] isEqual:@NO]) {
-        NSString *zip = pinned && is_folder_name(link[@"file"]) ? [cache stringByAppendingPathComponent:link[@"file"]] : nil;
-        if (zip && [NSFileManager.defaultManager fileExistsAtPath:record_path(zip, game)]) sp_addon_uninstall(zip, game, names, line);
-        else *line = [NSString stringWithFormat:@"addons: link off (%@)", url.host];
-        out[@"status"] = @"Off";
-        return out;
-    }
-    if (!pinned) {
-        // First launch since it was added: fetch it, read which addon folders it holds, and pin it from then on
-        // to these bytes, as the catalog's are pinned; a later different file at the same link is refused
-        // rather than installed unseen. Remove and add the link again to take a new file.
-        NSData *zip = fetch(url, NSMakeRange(0, 0), &problem);
-        if (!zip || zip.length > sp_zip_max) {
-            out[@"status"] = [NSString stringWithFormat:@"Couldn't download (%@); trying again next start", problem ?: @"too large"];
-            *line = [NSString stringWithFormat:@"addons: link unavailable (%@)", problem ?: @"too large"];
-            return out;
-        }
-        NSArray<SPZipEntry *> *entries = zip_entries(zip, nil);
-        NSMutableOrderedSet<NSString *> *found = [NSMutableOrderedSet orderedSet];
-        for (SPZipEntry *e in entries) [found addObject:[e->file componentsSeparatedByString:@"/"].firstObject];
-        for (NSString *name in found) if (!is_folder_name(name)) entries = nil;
-        if (!entries) {
-            out[@"status"] = @"Not an addon ZIP: each top folder needs its own .toc";
-            *line = @"addons: link isn't an addon package";
-            return out;
-        }
-        sha = sha256_hex(zip);
-        names = found.array;
-        NSString *file = [NSString stringWithFormat:@"link-%@.zip", [sha substringToIndex:16]];
-        [NSFileManager.defaultManager createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:nil];
-        if (![zip writeToFile:[cache stringByAppendingPathComponent:file] atomically:YES]) {
-            out[@"status"] = @"Couldn't save the download; trying again next start";
-            *line = @"addons: couldn't cache a link's package";
-            return out;
-        }
-        out[@"sha256"] = sha; out[@"names"] = names; out[@"file"] = file;
-    }
-    NSString *file = [out[@"file"] isKindOfClass:NSString.class] && is_folder_name(out[@"file"])
-        ? out[@"file"] : [NSString stringWithFormat:@"link-%@.zip", [sha substringToIndex:16]];
-    NSString *label = [link[@"label"] isKindOfClass:NSString.class] ? link[@"label"] : [names componentsJoinedByString:@", "];
-    BOOL ok = install_package(label, [cache stringByAppendingPathComponent:file], game, url, sha, names, fetch, line);
-    out[@"status"] = ok ? @"Installed" : @"Not installed this start; trying again next start";
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+    }];
     return out;
+}
+
+// The catalog's addon whose GitHub repo is `repo` ("owner/name"), in any game.
+static NSDictionary *catalog_repo(NSDictionary *catalog, NSString *repo) {
+    for (NSDictionary *a in catalog[@"addons"]) {
+        NSString *r = [a isKindOfClass:NSDictionary.class] && [a[@"recipe"] isKindOfClass:NSDictionary.class] ? a[@"recipe"][@"repo"] : nil;
+        if ([r isKindOfClass:NSString.class] && [r caseInsensitiveCompare:repo] == NSOrderedSame) return a;
+    }
+    return nil;
+}
+
+// Whether any of `interfaces` is in the catalog's range for `flavor` ("flavors": {flavor: [low, high]}). YES
+// when the catalog doesn't say.
+static BOOL interfaces_fit(NSArray<NSNumber *> *interfaces, NSDictionary *catalog, NSString *flavor) {
+    NSArray *range = [catalog[@"flavors"] isKindOfClass:NSDictionary.class] ? catalog[@"flavors"][flavor] : nil;
+    if (![range isKindOfClass:NSArray.class] || range.count != 2) return YES;
+    for (NSNumber *i in interfaces)
+        if (i.integerValue >= [range[0] integerValue] && i.integerValue <= [range[1] integerValue]) return YES;
+    return NO;
+}
+
+// ---- the record
+
+static NSMutableArray<NSMutableDictionary *> *record_read(NSString *path) {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    id d = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
+    NSMutableArray *out = [NSMutableArray array];
+    if ([d isKindOfClass:NSDictionary.class] && [d[@"addons"] isKindOfClass:NSArray.class])
+        for (id a in d[@"addons"])
+            if ([a isKindOfClass:NSMutableDictionary.class] && [a[@"id"] isKindOfClass:NSString.class] &&
+                [a[@"folders"] isKindOfClass:NSArray.class])
+                [out addObject:a];
+    return out;
+}
+
+static BOOL record_write(NSString *path, NSArray *addons) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"addons": addons}
+                                                   options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:nil];
+    [NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES
+                                             attributes:nil error:nil];
+    return [data writeToFile:path atomically:YES];
+}
+
+static NSMutableDictionary *record_find(NSArray<NSMutableDictionary *> *addons, NSString *ident) {
+    for (NSMutableDictionary *a in addons)
+        if ([a[@"id"] isEqual:ident]) return a;
+    return nil;
+}
+
+// ---- what's in AddOns
+
+static NSString *addons_dir(NSString *game) { return [game stringByAppendingPathComponent:@"Interface/AddOns"]; }
+
+// The folders in AddOns, Slashplayed's own and hidden ones left out.
+static NSArray<NSString *> *folders_in(NSString *dir) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]) {
+        BOOL isDir = NO;
+        if ([name hasPrefix:@"."] || ours(name) ||
+            ![NSFileManager.defaultManager fileExistsAtPath:[dir stringByAppendingPathComponent:name] isDirectory:&isDir] || !isDir)
+            continue;
+        [out addObject:name];
+    }
+    return [out sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)];
+}
+
+// The suffixes a TOC for `flavor` may carry (Folder_Mainline.toc and the like), the game's own first.
+static NSArray<NSString *> *toc_suffixes(NSString *flavor) {
+    NSDictionary *by = @{@"retail": @[@"Mainline"], @"classic_era": @[@"Vanilla", @"Classic"], @"anniversary": @[@"TBC", @"BCC"],
+                         @"classic": @[@"Mists"], @"forever": @[@"Forever"]};
+    return by[flavor] ?: @[];
+}
+
+// The fields of the TOC the game reads in `folder`: the game's own (Folder_Mainline.toc), else Folder.toc,
+// else the first one named after the folder.
+static NSDictionary<NSString *, NSString *> *folder_toc(NSString *dir, NSString *folder, NSString *flavor) {
+    NSString *path = [dir stringByAppendingPathComponent:folder];
+    NSArray *files = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:path error:nil] sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSString *s in toc_suffixes(flavor)) {
+        [names addObject:[NSString stringWithFormat:@"%@_%@.toc", folder, s]];
+        [names addObject:[NSString stringWithFormat:@"%@-%@.toc", folder, s]];
+    }
+    [names addObject:[folder stringByAppendingString:@".toc"]];
+    for (NSString *f in files)
+        if ([f.pathExtension isEqual:@"toc"] && [f hasPrefix:folder]) [names addObject:f];
+    for (NSString *name in names)
+        for (NSString *f in files)
+            if ([f caseInsensitiveCompare:name] == NSOrderedSame) {
+                NSData *d = [NSData dataWithContentsOfFile:[path stringByAppendingPathComponent:f]];
+                if (d) return toc_fields(d);
+            }
+    return @{};
+}
+
+static NSString *toc_version(NSDictionary *fields) {
+    NSString *v = plain(fields[@"version"]);
+    return [v containsString:@"@"] ? nil : v;  // an unpackaged "@project-version@"
+}
+
+NSArray<NSDictionary *> *sp_addons_list(NSString *game, NSString *record, NSDictionary *catalog, NSString *flavor) {
+    NSString *dir = addons_dir(game);
+    NSArray<NSString *> *present = folders_in(dir);
+    NSMutableSet<NSString *> *left = [NSMutableSet setWithArray:present];
+    NSMutableArray *rows = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSDictionary *> *offered = [NSMutableDictionary dictionary];
+    for (NSDictionary *e in sp_addons_offered(catalog, flavor)) offered[e[@"id"]] = e;
+    NSSet *lower = [NSSet setWithArray:[present valueForKey:@"lowercaseString"]];
+    NSArray *(^needs)(NSArray *) = ^NSArray *(NSArray *requires) {
+        NSMutableArray *out = [NSMutableArray array];
+        if (![requires isKindOfClass:NSArray.class]) return out;
+        for (NSString *r in requires)
+            if ([r isKindOfClass:NSString.class] && ![lower containsObject:r.lowercaseString]) [out addObject:r];
+        return out;
+    };
+    // What Slashplayed installed: a record whose folders are all gone (deleted in Files) isn't listed.
+    for (NSDictionary *a in record_read(record)) {
+        NSMutableArray *mine = [NSMutableArray array];
+        for (NSString *f in a[@"folders"])
+            if ([present containsObject:f]) [mine addObject:f];
+        if (!mine.count) continue;
+        [left minusSet:[NSSet setWithArray:mine]];
+        NSMutableDictionary *row = [@{@"id": a[@"id"], @"name": a[@"name"] ?: a[@"id"], @"version": a[@"version"] ?: @"",
+                                      @"source": a[@"source"] ?: @"catalog", @"folders": mine,
+                                      @"needs": needs(a[@"requires"])} mutableCopy];
+        for (NSString *k in @[@"repo", @"updated", @"previous"])
+            if (a[k]) row[k] = a[k];
+        if ([a[@"source"] isEqual:@"github"]) {
+            if ([a[@"latest"] isKindOfClass:NSString.class]) {
+                row[@"latest"] = a[@"latest"];
+                if (![a[@"latest"] isEqual:a[@"version"]]) row[@"update"] = @YES;
+            }
+        } else {
+            NSDictionary *e = offered[a[@"id"]];
+            if (e) {
+                row[@"latest"] = e[@"version"] ?: @"";
+                if (![e[@"file"][@"sha256"] isEqual:a[@"sha256"]]) row[@"update"] = @YES;
+            }
+        }
+        [rows addObject:row];
+    }
+    // Folders added by hand that a catalog addon installs: updatable from it.
+    for (NSDictionary *e in offered.allValues) {
+        NSMutableArray *mine = [NSMutableArray array];
+        for (NSDictionary *f in e[@"file"][@"folders"])
+            if ([f isKindOfClass:NSDictionary.class] && [left containsObject:f[@"name"]]) [mine addObject:f[@"name"]];
+        if (!mine.count) continue;
+        [left minusSet:[NSSet setWithArray:mine]];
+        NSString *version = toc_version(folder_toc(dir, mine[0], flavor)) ?: @"";
+        [rows addObject:@{@"id": [@"hand:" stringByAppendingString:e[@"id"]], @"name": e[@"name"], @"version": version,
+                          @"source": @"hand", @"catalog": e[@"id"], @"folders": mine, @"latest": e[@"version"] ?: @"",
+                          @"update": @(![version isEqual:e[@"version"]]), @"needs": needs(e[@"file"][@"requires"])}];
+    }
+    // The rest, updated by hand: one row per folder, with the folders named after another's prefix under it.
+    NSArray<NSString *> *rest = case_sorted(left);
+    NSMutableDictionary<NSString *, NSMutableArray *> *groups = [NSMutableDictionary dictionary];
+    for (NSString *f in rest) {
+        NSString *owner = f;
+        for (NSString *g in rest)
+            if (g.length < owner.length && ([f hasPrefix:[g stringByAppendingString:@"_"]] || [f hasPrefix:[g stringByAppendingString:@"-"]]))
+                owner = g;
+        groups[owner] = groups[owner] ?: [NSMutableArray array];
+        [groups[owner] addObject:f];
+    }
+    for (NSString *owner in case_sorted([NSSet setWithArray:groups.allKeys])) {
+        NSDictionary *toc = folder_toc(dir, owner, flavor);
+        [rows addObject:@{@"id": [@"folder:" stringByAppendingString:owner], @"name": plain(toc[@"title"]) ?: owner,
+                          @"version": toc_version(toc) ?: @"", @"source": @"hand", @"folders": groups[owner],
+                          @"needs": needs(toc_requires(toc))}];
+    }
+    [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+    }];
+    return rows;
+}
+
+// ---- GitHub
+
+// "owner/name" from a link, or nil.
+static NSString *github_repo(NSString *link) {
+    NSString *s = [link stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    for (NSString *p in @[@"https://", @"http://", @"www.", @"github.com/"])
+        if ([s.lowercaseString hasPrefix:p]) s = [s substringFromIndex:p.length];
+    NSArray<NSString *> *parts = [s componentsSeparatedByString:@"/"];
+    if (parts.count < 2) return nil;
+    NSString *owner = parts[0], *name = parts[1];
+    if ([name.lowercaseString hasSuffix:@".git"]) name = [name substringToIndex:name.length - 4];
+    NSCharacterSet *bad = [[NSCharacterSet characterSetWithCharactersInString:
+                            @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."] invertedSet];
+    if (!owner.length || !name.length || [owner rangeOfCharacterFromSet:bad].location != NSNotFound ||
+        [name rangeOfCharacterFromSet:bad].location != NSNotFound || [name hasPrefix:@"."])
+        return nil;
+    return [NSString stringWithFormat:@"%@/%@", owner, name];
+}
+
+static id fetch_json(SPFetch fetch, NSString *url, NSString **problem) {
+    NSString *why = nil;
+    NSData *d = fetch([NSURL URLWithString:url], NSMakeRange(0, 0), &why);
+    if (!d) { *problem = why; return nil; }
+    id j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+    if (!j) *problem = @"not JSON";
+    return j;
+}
+
+// The BigWigs packager's flavor names, as Slashplayed's games.
+static NSString *packager_flavor(NSString *name) {
+    return @{@"mainline": @"retail", @"classic": @"classic_era", @"bcc": @"anniversary", @"mists": @"classic",
+             @"forever": @"forever"}[name];
+}
+
+// Words a zip's name may carry for a game, when a release has a zip per game but no release.json (TipTac).
+static NSArray<NSString *> *name_hints(NSString *flavor) {
+    return @{@"retail": @[@"mainline", @"retail"], @"classic_era": @[@"vanilla", @"classic-era", @"era"],
+             @"anniversary": @[@"tbc", @"bcc", @"anniversary"], @"classic": @[@"mists", @"mop"],
+             @"forever": @[@"forever"]}[flavor] ?: @[];
+}
+
+NSDictionary *sp_addons_github(NSString *link, NSString *flavor, NSDictionary *catalog, SPFetch fetch, NSString **problem) {
+    NSString *repo = github_repo(link);
+    if (!repo) { *problem = @"That isn’t a GitHub repository. Enter it as owner/repo, or paste its link."; return nil; }
+    NSDictionary *known = catalog_repo(catalog, repo);
+    if (known) {
+        for (NSDictionary *e in sp_addons_offered(catalog, flavor))
+            if ([e[@"id"] isEqual:known[@"id"]]) return e;
+        *problem = [NSString stringWithFormat:@"%@ is in Slashplayed’s catalog, but has no file for this game.", known[@"name"] ?: repo];
+        return nil;
+    }
+    NSString *why = nil;
+    NSDictionary *release = fetch_json(fetch, [NSString stringWithFormat:@"https://api.github.com/repos/%@/releases/latest", repo], &why);
+    if (![release isKindOfClass:NSDictionary.class] || ![release[@"assets"] isKindOfClass:NSArray.class]) {
+        *problem = [why isEqual:SPCDNNotFound] ? [NSString stringWithFormat:@"%@ has no release on GitHub.", repo]
+                                               : [NSString stringWithFormat:@"GitHub didn’t answer for %@ (%@).", repo, why ?: @"no release"];
+        return nil;
+    }
+    NSMutableDictionary<NSString *, NSDictionary *> *assets = [NSMutableDictionary dictionary];
+    for (NSDictionary *a in release[@"assets"])
+        if ([a isKindOfClass:NSDictionary.class] && [a[@"name"] isKindOfClass:NSString.class]) assets[a[@"name"]] = a;
+    NSDictionary *chosen = nil;
+    NSDictionary *manifest = assets[@"release.json"] ? fetch_json(fetch, assets[@"release.json"][@"browser_download_url"], &why) : nil;
+    if ([manifest isKindOfClass:NSDictionary.class]) {
+        for (NSDictionary *r in manifest[@"releases"]) {
+            if (![r isKindOfClass:NSDictionary.class] || [r[@"nolib"] boolValue]) continue;
+            for (NSDictionary *m in r[@"metadata"])
+                if ([m isKindOfClass:NSDictionary.class] && [packager_flavor(m[@"flavor"]) isEqual:flavor] && assets[r[@"filename"]])
+                    chosen = chosen ?: assets[r[@"filename"]];
+        }
+        if (!chosen) {
+            *problem = [NSString stringWithFormat:@"%@’s latest release (%@) has no file for this game.", repo, release[@"tag_name"]];
+            return nil;
+        }
+    } else {
+        NSMutableArray<NSDictionary *> *zips = [NSMutableArray array], *hinted = [NSMutableArray array];
+        for (NSDictionary *a in assets.allValues) {
+            NSString *n = [a[@"name"] lowercaseString];
+            if (![n hasSuffix:@".zip"] || [n containsString:@"nolib"]) continue;
+            [zips addObject:a];
+            for (NSString *h in name_hints(flavor))
+                if ([n containsString:h]) { [hinted addObject:a]; break; }
+        }
+        chosen = zips.count == 1 ? zips[0] : hinted.count == 1 ? hinted[0] : nil;
+        if (!chosen) {
+            *problem = zips.count ? [NSString stringWithFormat:@"%@’s latest release has %lu zips, and none says it’s for this game.",
+                                                               repo, (unsigned long)zips.count]
+                                  : [NSString stringWithFormat:@"%@’s latest release has no zip to install.", repo];
+            return nil;
+        }
+    }
+    NSMutableDictionary *file = [@{@"name": chosen[@"name"], @"url": chosen[@"browser_download_url"] ?: @""} mutableCopy];
+    if ([chosen[@"size"] isKindOfClass:NSNumber.class]) file[@"size"] = chosen[@"size"];
+    NSString *digest = chosen[@"digest"];
+    if ([digest isKindOfClass:NSString.class] && [digest hasPrefix:@"sha256:"]) file[@"sha256"] = [digest substringFromIndex:7].lowercaseString;
+    NSString *tag = [release[@"tag_name"] isKindOfClass:NSString.class] ? release[@"tag_name"] : @"";
+    return @{@"id": [@"github:" stringByAppendingString:repo.lowercaseString], @"name": [repo componentsSeparatedByString:@"/"][1],
+             @"version": tag, @"source": @"github", @"repo": repo, @"home": [@"https://github.com/" stringByAppendingString:repo],
+             @"file": file};
+}
+
+NSString *sp_addons_check_github(NSString *record, NSString *flavor, SPFetch fetch) {
+    NSMutableArray<NSMutableDictionary *> *addons = record_read(record);
+    NSMutableArray *lines = [NSMutableArray array];
+    BOOL changed = NO;
+    for (NSMutableDictionary *a in addons) {
+        if (![a[@"source"] isEqual:@"github"] || ![a[@"repo"] isKindOfClass:NSString.class]) continue;
+        NSString *why = nil;
+        NSDictionary *e = sp_addons_github(a[@"repo"], flavor, nil, fetch, &why);
+        if (!e) { [lines addObject:[NSString stringWithFormat:@"%@: %@", a[@"repo"], why]]; continue; }
+        [lines addObject:[NSString stringWithFormat:@"%@ %@", a[@"repo"], e[@"version"]]];
+        if (![a[@"latest"] isEqual:e[@"version"]]) { a[@"latest"] = e[@"version"]; changed = YES; }
+    }
+    if (changed) record_write(record, addons);
+    return lines.count ? [lines componentsJoinedByString:@", "] : @"no GitHub links";
+}
+
+// ---- installs and removals
+
+static NSLock *swap_lock(void) {
+    static NSLock *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSLock new]; });
+    return lock;
+}
+static BOOL held;
+
+void sp_addons_hold(void) {
+    [swap_lock() lock];
+    held = YES;
+    [swap_lock() unlock];
+}
+
+// Moves `folder` out of AddOns into `trash` (deleted with it).
+static void retire_folder(NSString *dir, NSString *folder, NSString *trash) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    [fm createDirectoryAtPath:trash withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *from = [dir stringByAppendingPathComponent:folder];
+    if (![fm moveItemAtPath:from toPath:[trash stringByAppendingPathComponent:[@"old-" stringByAppendingString:folder]] error:nil])
+        [fm removeItemAtPath:from error:nil];
+}
+
+// Folders another recorded addon (not `ident`) has.
+static NSSet<NSString *> *others_folders(NSArray<NSDictionary *> *addons, NSString *ident) {
+    NSMutableSet *out = [NSMutableSet set];
+    for (NSDictionary *a in addons)
+        if (![a[@"id"] isEqual:ident]) [out addObjectsFromArray:a[@"folders"]];
+    return out;
+}
+
+NSString *sp_addons_install(NSDictionary *entry, NSString *flavor, NSDictionary *catalog, NSString *game, NSString *record,
+                            NSString *staging, SPFetch fetch, NSString **problem) {
+    NSString *name = entry[@"name"] ?: entry[@"id"];
+    NSDictionary *file = entry[@"file"];
+    NSURL *url = [file[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:file[@"url"]] : nil;
+    if (![entry[@"id"] isKindOfClass:NSString.class] || ![url.scheme isEqual:@"https"]) {
+        *problem = [NSString stringWithFormat:@"%@ has no file to download.", name];
+        return nil;
+    }
+    NSNumber *size = [file[@"size"] isKindOfClass:NSNumber.class] ? file[@"size"] : nil;
+    if (size.unsignedLongLongValue > max_zip) { *problem = [NSString stringWithFormat:@"%@’s file is too big to be an addon.", name]; return nil; }
+    NSString *why = nil;
+    NSData *zip = fetch(url, NSMakeRange(0, 0), &why);
+    if (!zip) { *problem = [NSString stringWithFormat:@"%@ couldn’t be downloaded (%@).", name, why]; return nil; }
+    NSString *digest = sha256(zip);
+    if ((size && zip.length != size.unsignedLongLongValue) || zip.length > max_zip ||
+        ([file[@"sha256"] isKindOfClass:NSString.class] && ![[file[@"sha256"] lowercaseString] isEqual:digest])) {
+        *problem = [NSString stringWithFormat:@"%@’s download isn’t the file the %@ lists, so it wasn’t installed.", name,
+                                              [entry[@"source"] isEqual:@"github"] ? @"release" : @"catalog"];
+        return nil;
+    }
+    NSArray *folders = file[@"folders"], *requires = file[@"requires"];
+    if (![folders isKindOfClass:NSArray.class]) {
+        NSArray<NSNumber *> *interfaces = nil;
+        folders = sp_zip_addon_folders(zip, &interfaces, &requires, &why);
+        if (!folders) { *problem = [NSString stringWithFormat:@"%@ can’t be installed: %@.", name, why]; return nil; }
+        if (!interfaces_fit(interfaces, catalog, flavor)) {
+            *problem = [NSString stringWithFormat:@"%@ %@ isn’t for this game’s version (its TOCs name %@).", name, entry[@"version"] ?: @"",
+                                                  [interfaces componentsJoinedByString:@", "]];
+            return nil;
+        }
+    }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *op = [staging stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    // Gives up with `text`, deleting what's left in staging.
+    NSString *(^fail)(NSString *) = ^NSString *(NSString *text) {
+        [fm removeItemAtPath:op error:nil];
+        return text;
+    };
+    if (!sp_zip_unpack(zip, folders, op, &why)) {
+        *problem = fail([NSString stringWithFormat:@"%@ can’t be installed: %@.", name, why]);
+        return nil;
+    }
+    NSString *dir = addons_dir(game);
+    [swap_lock() lock];
+    if (held) {
+        [swap_lock() unlock];
+        *problem = fail([NSString stringWithFormat:@"%@ wasn’t installed: a game started.", name]);
+        return nil;
+    }
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSMutableArray<NSMutableDictionary *> *addons = record_read(record);
+    NSMutableDictionary *was = record_find(addons, entry[@"id"]);
+    NSMutableArray<NSString *> *names = [NSMutableArray array], *failed = [NSMutableArray array];
+    for (NSDictionary *f in folders) {
+        NSString *folder = f[@"name"], *fresh = [op stringByAppendingPathComponent:folder], *dest = [dir stringByAppendingPathComponent:folder];
+        [names addObject:folder];
+        // One rename each: the new folder and the one in place swap (the old one then goes with `op`), or the new one moves in.
+        BOOL done = renamex_np(fresh.fileSystemRepresentation, dest.fileSystemRepresentation, RENAME_SWAP) == 0 ||
+                    (errno == ENOENT && rename(fresh.fileSystemRepresentation, dest.fileSystemRepresentation) == 0);
+        if (!done) [failed addObject:[NSString stringWithFormat:@"%@ (%s)", folder, strerror(errno)]];
+    }
+    NSSet *keep = others_folders(addons, entry[@"id"]);
+    NSMutableArray *dropped = [NSMutableArray array];
+    for (NSString *old in was[@"folders"])
+        if (![names containsObject:old] && ![keep containsObject:old]) {
+            retire_folder(dir, old, op);
+            [dropped addObject:old];
+        }
+    NSString *previous = was[@"version"];
+    NSMutableDictionary *now = [@{@"id": entry[@"id"], @"name": name, @"version": entry[@"version"] ?: @"",
+                                  @"source": entry[@"source"] ?: @"catalog", @"file": file[@"name"] ?: url.lastPathComponent,
+                                  @"sha256": failed.count ? @"" : digest, @"folders": names, @"requires": requires ?: @[]} mutableCopy];
+    if (entry[@"repo"]) now[@"repo"] = entry[@"repo"];
+    if (was && ![previous isEqual:now[@"version"]]) {
+        now[@"previous"] = previous ?: @"";
+        now[@"updated"] = [NSISO8601DateFormatter stringFromDate:NSDate.date timeZone:NSTimeZone.systemTimeZone
+                                                   formatOptions:NSISO8601DateFormatWithInternetDateTime];
+    } else if (was) {
+        for (NSString *k in @[@"previous", @"updated"])
+            if (was[k]) now[k] = was[k];
+    }
+    if (was) [addons replaceObjectAtIndex:[addons indexOfObject:was] withObject:now];
+    else [addons addObject:now];
+    BOOL wrote = record_write(record, addons);
+    [swap_lock() unlock];
+    [fm removeItemAtPath:op error:nil];
+    if (failed.count) {
+        *problem = [NSString stringWithFormat:@"%@ was only partly installed: %@ couldn’t be moved into place.", name,
+                                              [failed componentsJoinedByString:@", "]];
+        return nil;
+    }
+    if (!wrote) {
+        *problem = [NSString stringWithFormat:@"%@ was installed, but Slashplayed couldn’t record it.", name];
+        return nil;
+    }
+    NSString *line = was ? [NSString stringWithFormat:@"updated %@ %@ to %@", entry[@"id"], previous ?: @"?", now[@"version"]]
+                         : [NSString stringWithFormat:@"installed %@ %@", entry[@"id"], now[@"version"]];
+    line = [line stringByAppendingFormat:@" (%@, %lu bytes)", [names componentsJoinedByString:@" "], (unsigned long)zip.length];
+    if (dropped.count) line = [line stringByAppendingFormat:@"; deleted %@", [dropped componentsJoinedByString:@" "]];
+    return line;
+}
+
+NSString *sp_addons_remove(NSString *ident, NSString *game, NSString *record, NSString *staging, NSString **problem) {
+    [swap_lock() lock];
+    NSMutableArray<NSMutableDictionary *> *addons = record_read(record);
+    NSMutableDictionary *was = record_find(addons, ident);
+    if (held || !was) {
+        [swap_lock() unlock];
+        *problem = held ? @"A game started." : @"Slashplayed didn’t install that addon.";
+        return nil;
+    }
+    NSString *trash = [staging stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSSet *keep = others_folders(addons, ident);
+    NSMutableArray *gone = [NSMutableArray array];
+    for (NSString *f in was[@"folders"])
+        if (![keep containsObject:f] && !ours(f) && folder_name_ok(f) &&
+            [NSFileManager.defaultManager fileExistsAtPath:[addons_dir(game) stringByAppendingPathComponent:f]]) {
+            retire_folder(addons_dir(game), f, trash);
+            [gone addObject:f];
+        }
+    [addons removeObject:was];
+    BOOL wrote = record_write(record, addons);
+    [swap_lock() unlock];
+    [NSFileManager.defaultManager removeItemAtPath:trash error:nil];
+    if (!wrote) { *problem = @"Slashplayed couldn’t update its record of this game’s addons."; return nil; }
+    return [NSString stringWithFormat:@"removed %@ (%@)", ident, gone.count ? [gone componentsJoinedByString:@" "] : @"no folders left"];
+}
+
+// ---- the device's: paths, the queue, and the start screen's check
+
+static NSString *const catalog_url = @"https://paulstraw.github.io/slashplayed-addons/addons.json";
+
+static NSString *home(NSString *relative) { return [NSHomeDirectory() stringByAppendingPathComponent:relative]; }
+static NSString *game_path(NSString *flavor) { return home([NSString stringWithFormat:@"Documents/_%@_", flavor]); }
+static NSString *record_path(NSString *flavor) { return home([NSString stringWithFormat:@"Library/spaddons-%@.json", flavor]); }
+static NSString *staging_path(void) { return home(@"Library/spaddons-staging"); }
+static NSString *catalog_path(void) { return home(@"Library/spaddons-catalog.json"); }
+
+// The launcher's log line (launcher.m's say: stderr, which the libSystem shim tees to Documents/spconsole.log).
+static void say(NSString *s) { fprintf(stderr, "[sp:launch] addons: %s\n", s.UTF8String); }
+
+// Every addon operation, in order: a download and the swap after it never interleave with another's.
+static dispatch_queue_t addons_queue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("slashplayed.addons", DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+
+// A fetch for the queue: URLSession, waiting by sleeping (it runs off the main thread).
+static SPFetch session(void) {
+    return sp_cdn_session(^(double s) { usleep((useconds_t)(s * 1e6)); }, 30, nil);
+}
+
+NSDictionary *sp_addons_cached_catalog(void) {
+    NSString *problem = nil;
+    return sp_addons_catalog([NSData dataWithContentsOfFile:catalog_path()], &problem);
+}
+
+// The catalog, fetched and kept in Library/ for the next screen. nil and *problem when it couldn't be.
+static NSDictionary *refresh_catalog(SPFetch fetch, NSString **problem) {
+    NSString *why = nil;
+    NSData *data = fetch([NSURL URLWithString:catalog_url], NSMakeRange(0, 0), &why);
+    if (!data) { *problem = [NSString stringWithFormat:@"The addon catalog couldn’t be downloaded (%@).", why]; return nil; }
+    NSDictionary *catalog = sp_addons_catalog(data, problem);
+    if (catalog) [data writeToFile:catalog_path() atomically:YES];
+    return catalog;
+}
+
+NSArray<NSDictionary *> *sp_addons_rows(NSString *flavor) {
+    return sp_addons_list(game_path(flavor), record_path(flavor), sp_addons_cached_catalog(), flavor);
+}
+
+NSArray<NSDictionary *> *sp_addons_browse(NSString *flavor) {
+    return sp_addons_offered(sp_addons_cached_catalog(), flavor);
+}
+
+NSString *sp_addons_folder(NSString *flavor) { return addons_dir(game_path(flavor)); }
+
+// "Update addons automatically": on by default (sp_addons_auto_default), for every game.
+static NSString *const auto_key = @"sp_addons_auto";
+static const BOOL sp_addons_auto_default = YES;
+BOOL sp_addons_auto(void) {
+    id v = [NSUserDefaults.standardUserDefaults objectForKey:auto_key];
+    return v ? [v boolValue] : sp_addons_auto_default;
+}
+void sp_addons_set_auto(BOOL on) {
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:auto_key];
+    say([@"update automatically: " stringByAppendingString:on ? @"on" : @"off"]);
+}
+
+void sp_addons_refresh(NSString *flavor, void (^done)(NSString *problem)) {
+    dispatch_async(addons_queue(), ^{
+        SPFetch fetch = session();
+        NSString *problem = nil;
+        refresh_catalog(fetch, &problem);
+        say([NSString stringWithFormat:@"%@ github: %@", flavor, sp_addons_check_github(record_path(flavor), flavor, fetch)]);
+        dispatch_async(dispatch_get_main_queue(), ^{ done(problem); });
+    });
+}
+
+// Each row that has an update, as what to install: the catalog's entry, or the GitHub link's latest release.
+static NSArray<NSDictionary *> *updates(NSString *flavor, NSDictionary *catalog, SPFetch fetch, NSArray<NSString *> *only,
+                                        BOOL recorded, NSMutableArray<NSString *> *problems) {
+    NSMutableArray *out = [NSMutableArray array];
+    NSArray *offered = sp_addons_offered(catalog, flavor);
+    for (NSDictionary *row in sp_addons_list(game_path(flavor), record_path(flavor), catalog, flavor)) {
+        if (![row[@"update"] boolValue] || (only && ![only containsObject:row[@"id"]])) continue;
+        if (recorded && row[@"catalog"]) continue;  // hand-added folders update only on a tap
+        NSString *why = nil;
+        NSDictionary *e = nil;
+        if ([row[@"source"] isEqual:@"github"]) e = sp_addons_github(row[@"repo"], flavor, catalog, fetch, &why);
+        else
+            for (NSDictionary *o in offered)
+                if ([o[@"id"] isEqual:row[@"catalog"] ?: row[@"id"]]) e = o;
+        if (e) [out addObject:e];
+        else [problems addObject:why ?: [NSString stringWithFormat:@"%@ isn’t in the catalog any more.", row[@"name"]]];
+    }
+    return out;
+}
+
+void sp_addons_run(NSString *flavor, NSString *action, NSString *argument, void (^done)(NSString *problem)) {
+    dispatch_async(addons_queue(), ^{
+        SPFetch fetch = session();
+        NSString *problem = nil;
+        NSDictionary *catalog = sp_addons_cached_catalog();
+        NSMutableArray<NSString *> *problems = [NSMutableArray array];
+        NSMutableArray<NSDictionary *> *install = [NSMutableArray array];
+        if ([action isEqual:@"remove"]) {
+            NSString *line = sp_addons_remove(argument, game_path(flavor), record_path(flavor), staging_path(), &problem);
+            say([NSString stringWithFormat:@"%@: %@", flavor, line ?: problem]);
+        } else if ([action isEqual:@"link"]) {
+            NSDictionary *e = sp_addons_github(argument, flavor, catalog, fetch, &problem);
+            if (e) [install addObject:e];
+            else say([NSString stringWithFormat:@"%@: link: %@", flavor, problem]);
+        } else if ([action isEqual:@"install"]) {
+            for (NSDictionary *o in sp_addons_offered(catalog, flavor))
+                if ([o[@"id"] isEqual:argument]) [install addObject:o];
+            if (!install.count) problem = @"That addon isn’t in the catalog for this game.";
+        } else if ([action isEqual:@"update"] || [action isEqual:@"update-all"]) {
+            [install addObjectsFromArray:updates(flavor, catalog, fetch, [action isEqual:@"update"] ? @[argument] : nil, NO, problems)];
+        }
+        for (NSDictionary *e in install) {
+            NSString *why = nil;
+            NSString *line = sp_addons_install(e, flavor, catalog, game_path(flavor), record_path(flavor), staging_path(), fetch, &why);
+            say([NSString stringWithFormat:@"%@: %@", flavor, line ?: why]);
+            if (!line) [problems addObject:why];
+        }
+        if (problems.count) problem = [problems componentsJoinedByString:@"\n\n"];
+        dispatch_async(dispatch_get_main_queue(), ^{ done(problem); });
+    });
+}
+
+// The start screen's check, at most every 3 hours: the catalog, then each game's GitHub links, and with
+// "Update addons automatically" on, every addon Slashplayed installed that has a newer file. In the
+// background; it never holds up the start screen, and says nothing on the screen (offline included).
+void sp_addons_background(NSArray<NSString *> *flavors) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSDate *last = [defaults objectForKey:@"sp_addons_checked"];
+    NSTimeInterval age = [last isKindOfClass:NSDate.class] ? -last.timeIntervalSinceNow : -1;
+    if (age >= 0 && age < 3 * 3600) return;
+    NSMutableArray *games = [NSMutableArray array];
+    for (NSString *f in flavors)
+        if (record_read(record_path(f)).count) [games addObject:f];
+    BOOL automatic = sp_addons_auto();
+    dispatch_async(addons_queue(), ^{
+        [NSFileManager.defaultManager removeItemAtPath:staging_path() error:nil];  // what a killed install left
+        SPFetch fetch = session();
+        NSString *problem = nil;
+        NSDictionary *catalog = refresh_catalog(fetch, &problem);
+        if (!catalog) { say([@"check: " stringByAppendingString:problem]); return; }
+        [defaults setObject:NSDate.date forKey:@"sp_addons_checked"];
+        say([NSString stringWithFormat:@"check: catalog of %@, %lu addons; %lu games with addons Slashplayed installed",
+                                       catalog[@"generated"], (unsigned long)[catalog[@"addons"] count], (unsigned long)games.count]);
+        for (NSString *flavor in games) {
+            say([NSString stringWithFormat:@"%@ github: %@", flavor, sp_addons_check_github(record_path(flavor), flavor, fetch)]);
+            NSMutableArray *problems = [NSMutableArray array];
+            NSArray *pending = updates(flavor, catalog, fetch, nil, YES, problems);
+            say([NSString stringWithFormat:@"%@: %lu with updates%@", flavor, (unsigned long)pending.count,
+                                           pending.count && !automatic ? @" (updating automatically is off)" : @""]);
+            if (!automatic) continue;
+            for (NSDictionary *e in pending) {
+                NSString *why = nil;
+                NSString *line = sp_addons_install(e, flavor, catalog, game_path(flavor), record_path(flavor), staging_path(), fetch, &why);
+                say([NSString stringWithFormat:@"%@: %@", flavor, line ?: why]);
+            }
+        }
+    });
 }
