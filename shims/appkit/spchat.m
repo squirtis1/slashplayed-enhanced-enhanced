@@ -3,7 +3,7 @@
 // dictation, and paste all work in it. Then:
 //   Chat (Return): Enter opens the game's chat box, the text is typed, Enter sends it. /sit works.
 //   Type: the text is typed into whichever game text box has focus (an addon's), no Enter.
-//   Paste: Cmd+V to the game, which reads the device clipboard (sppasteboard.m): fastest for a long
+//   Paste: Cmd+V to the game, which reads the device clipboard (spclipboard.m): fastest for a long
 //          import code, which typing would send one key at a time.
 //   Clear: empties that focused game box, which Type and Paste fill but nothing else can empty by touch.
 // Text reaches the game as key presses, each character on its US-layout key with Shift held where the

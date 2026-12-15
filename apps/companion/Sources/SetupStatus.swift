@@ -22,6 +22,16 @@ enum SetupStatus: Equatable {
         }
     }
 
+    /// The VPN step's outcome (Onboarding.checkHelper) from the devices LocalDevVPN was found on and the rest
+    /// (not installed, or not connected to ask): always .ok, since another loopback VPN works as well.
+    static func vpn(found: [String], without: [String]) -> SetupStatus {
+        let has = found.isEmpty ? "" : "LocalDevVPN is installed on \(list(found)), and Slashplayed turns it on when a game starts."
+        let other = without.isEmpty ? "" : "\(list(without)) \(without.count == 1 ? "needs" : "need") a loopback VPN, one that "
+            + "sends 10.7.0.1 back to the device, on when a game starts. Had LocalDevVPN before? Redownload it from your "
+            + "App Store purchases. Any other loopback VPN works too: turn it on in its app when Slashplayed asks."
+        return .ok([has, other].filter { !$0.isEmpty }.joined(separator: " "))
+    }
+
     /// The install step's outcome from each usable device's name and what it holds (ClientBuild.installNeed):
     /// it passes once one is up to date, since that one can be played on and the rest installed later.
     static func firstInstall(_ devices: [(name: String, need: ClientBuild.InstallNeed)]) -> SetupStatus {
@@ -42,7 +52,7 @@ enum SetupStatus: Equatable {
             ? ("Press Play to install Slashplayed on the \(noun)",
                "Slashplayed isn't on the \(noun): it was deleted there, or never installed. Play builds it, installs it, and starts the game.")
             : ("Open Slashplayed on the \(noun) to play",
-               "Or press Play here: it updates the app on the \(noun) first, after a patch or a change of games, and then starts the game.")
+               "Or press Play here: it brings the app and the game on the \(noun) up to date first, and then starts the game.")
     }
 
     /// The install step's line for a device (ClientBuild.installNeed with the device asked) and its button
@@ -57,7 +67,6 @@ enum SetupStatus: Equatable {
         case .notOnDevice: (text, button) = ("Not installed", "Install")
         case .notFromThisMac: (text, button) = ("Not installed from this Mac", "Install")
         case .olderBuild: (text, button) = ("Installed, needs an update", "Update")
-        case .otherGames: (text, button) = ("Installed, needs an update for the games you chose", "Update")
         case .replaced: (text, button) = ("Installed from another Mac or Xcode, needs an update", "Update")
         }
         return (wake.map { "\(text). \($0)" } ?? text, button)
@@ -70,7 +79,6 @@ enum SetupStatus: Equatable {
         case .notOnDevice: "not on the device"
         case .notFromThisMac: "not installed from this Mac"
         case .olderBuild: "an earlier build"
-        case .otherGames: "other games"
         case .replaced: "installed again elsewhere"
         }
     }

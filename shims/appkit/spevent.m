@@ -91,6 +91,9 @@ static NSUInteger sp_mouse_buttons;    // bit per button number, like +pressedMo
 static SPEvent *sp_current_event;
 static NSMutableArray *sp_local_monitors;  // [mask, handler] pairs
 static int sp_logged_events;
+static void sp_touchpad_poll(void);  // sptouchpad.m: touchpad swipes as F16-F19
+static void sp_clipboard_keep_paste(void);  // spclipboard.m: the edit menu's Paste, read with no prompt
+static void sp_keyboard_rotation(BOOL starting);  // spkeyboard.m: the iPhone's zoom comes off for a turn
 
 // UIKit points in the scene window <-> AppKit points in the client's window. A point in the strip beside
 // the game converts to one outside the window (x < 0 or past its width), as on a Mac.
@@ -113,17 +116,40 @@ static SPEvent *sp_event(NSUInteger type) {
     return e;
 }
 
-static void sp_post(SPEvent *e) {
+// Unlogged: the on-screen keyboard's presses (spkeyboard.m), which are what was typed.
+static void sp_post_quiet(SPEvent *e) {
     if (!sp_events) sp_events = [NSMutableArray array];
     [sp_events addObject:e];
+}
+
+static unichar sp_function_char(unsigned short mac);
+
+// Setting SP_INPUT_LOG_MAX at all (run.sh passes it through devicectl; a player's launch never has it)
+// opts a diagnosis run in to logging what's typed. Without it, nothing typed reaches the log.
+static BOOL sp_input_log_text(void) {
+    static int on = -1;
+    if (on < 0) on = getenv("SP_INPUT_LOG_MAX") != NULL;
+    return on;
+}
+
+static void sp_post(SPEvent *e) {
+    sp_post_quiet(e);
     // Only the first events are logged, so a session's log stays small; a diagnosis that happens later
     // in a session (a key that stops working after login) needs more: SP_INPUT_LOG_MAX raises the cap,
-    // 0 for none. The lines carry typed characters, chat included, so keep it to diagnosis runs.
+    // 0 for none. A hardware keyboard types the Battle.net password into the game's login form, so by
+    // default a key that types text (one with no AppKit function character: letters, digits, space,
+    // punctuation, the keypad's digits) isn't logged at all: its key code and Shift give the text away as
+    // surely as its characters, and its line, how much was typed. Modifiers, Return, Tab, Escape, Delete,
+    // arrows, and function keys still are, with their codes, and so are clicks.
     static int max = -1;
     if (max < 0) max = getenv("SP_INPUT_LOG_MAX") ? atoi(getenv("SP_INPUT_LOG_MAX")) : 60;
     if (max < 0) max = 60;
-    if ((max == 0 || sp_logged_events < max) && e->type != SPMouseMoved && e->type != SPLeftMouseDragged &&
-        e->type != SPRightMouseDragged && e->type != SPScrollWheel) {
+    if (e->type == SPMouseMoved || e->type == SPLeftMouseDragged || e->type == SPRightMouseDragged ||
+        e->type == SPScrollWheel)
+        return;
+    if ((e->type == SPKeyDown || e->type == SPKeyUp) && !sp_function_char(e->keyCode) && !sp_input_log_text())
+        return;
+    if (max == 0 || sp_logged_events < max) {
         sp_logged_events++;
         sp_stub_log([NSString stringWithFormat:@"input: %@", e].UTF8String);
     }
@@ -245,7 +271,9 @@ static NSMutableIndexSet *sp_hardware_keys, *sp_touch_keys;
 static void sp_key_input(unsigned usage, NSString *characters, NSString *ignoring, BOOL down, BOOL touch) {
     unsigned short mac = usage < 256 ? sp_hid_to_mac[usage] : 0;
     if (!mac && usage != 0x04) {  // 0x04 (a) is the one key whose code is 0
-        sp_stub_log([NSString stringWithFormat:@"input: unmapped HID usage 0x%x '%@'", usage, characters].UTF8String);
+        // The usage only: its characters are typed text, and are logged only on a run that opts in.
+        NSString *chars = sp_input_log_text() ? [NSString stringWithFormat:@" '%@'", characters] : @"";
+        sp_stub_log([NSString stringWithFormat:@"input: unmapped HID usage 0x%x%@", usage, chars].UTF8String);
         return;
     }
     if (!sp_hardware_keys) { sp_hardware_keys = [NSMutableIndexSet indexSet]; sp_touch_keys = [NSMutableIndexSet indexSet]; }
@@ -297,6 +325,35 @@ static void sp_touch_key(unsigned usage, BOOL down) {
     sp_key_input(usage, chars, chars, down, YES);
 }
 
+// Command+<key> pressed as a hardware keyboard presses it, so the game's own shortcut runs (the touch edit
+// menu's Paste is its Cmd+V). The key and Command come up a moment later, as a real press's do, so the
+// game sees them held whether it reads the events' flags or +[NSEvent modifierFlags] while it handles
+// them. A Command already held (a hardware keyboard's) is left as it is.
+static void sp_post_command_key(unsigned short mac, NSString *chars) {
+    BOOL held = sp_mod_flags & SPCommand;
+    if (!held) {
+        sp_set_modifier(SPCommand, SPDevLCmd, YES);
+        SPEvent *e = sp_event(SPFlagsChanged);
+        e->keyCode = 0x37;
+        sp_post(e);
+    }
+    SPEvent *down = sp_event(SPKeyDown);
+    down->keyCode = mac;
+    down->characters = down->charactersIgnoringModifiers = chars;
+    sp_post(down);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        SPEvent *up = sp_event(SPKeyUp);
+        up->keyCode = mac;
+        up->characters = up->charactersIgnoringModifiers = chars;
+        sp_post(up);
+        if (held) return;
+        sp_set_modifier(SPCommand, SPDevLCmd, NO);
+        SPEvent *flags = sp_event(SPFlagsChanged);
+        flags->keyCode = 0x37;
+        sp_post(flags);
+    });
+}
+
 static void sp_key_repeats(void) {
     if (!sp_repeat_key) return;
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
@@ -333,6 +390,34 @@ static CGPoint sp_pointer;          // where UIKit last put the pointer; sp_mous
 static void sp_cursor_update(void);
 static void sp_cursor_from_rects(void);
 static void sp_pointer_lock_update(void);
+static BOOL sp_assistive_mouse(void);
+
+// ---- the cursor apart from an iPhone's pointer
+//
+// An iPhone doesn't lock the pointer, so it drifts during mouselook. Once freed, the cursor keeps its
+// offset from the pointer, clamped to the window, instead of jumping to it (#161). A finger ends it.
+
+static CGPoint sp_pointer_offset;  // sp_mouse - sp_pointer, while the two are apart; else zero
+static BOOL sp_pointer_by_mouse;   // sp_pointer last came from the mouse, not a finger: only it goes apart
+
+static BOOL sp_apart(void) {
+    return sp_pointer_offset.x || sp_pointer_offset.y;
+}
+
+static CGPoint sp_clamp_to_window(CGPoint p) {
+    CGSize s = sp_game_rect().size;
+    return CGPointMake(fmin(fmax(p.x, 0), s.width), fmin(fmax(p.y, 0), s.height));
+}
+
+// v: where the cursor goes, the pointer staying where it is. Under half a point apart is together. The
+// pointer is taken clamped to the window: out over the Dynamic Island's strip, it's past the window's edge,
+// where the cursor can't follow, so a cursor at that edge is with it (else they'd never meet on that side).
+static void sp_set_apart(CGPoint v) {
+    sp_mouse = v;
+    CGPoint p = sp_clamp_to_window(sp_pointer);
+    sp_pointer_offset = CGPointMake(fabs(v.x - p.x) < 0.5 ? 0 : v.x - sp_pointer.x,
+                                    fabs(v.y - p.y) < 0.5 ? 0 : v.y - sp_pointer.y);
+}
 
 static NSUInteger sp_motion_type(void) {
     return sp_mouse_buttons & 1 ? SPLeftMouseDragged : sp_mouse_buttons & 2 ? SPRightMouseDragged
@@ -358,13 +443,16 @@ static CGFloat sp_cmp_raw_x, sp_cmp_raw_y, sp_cmp_ptr_x, sp_cmp_ptr_y;
 static void sp_mouse_moved_look(CGPoint p, NSUInteger type, BOOL raw, CGFloat look) {
     CGFloat dx = p.x - sp_pointer.x, dy = sp_pointer.y - p.y;
     sp_pointer = p;
+    sp_pointer_by_mouse = raw;
     if (sp_mouse_frozen) {
         if (!raw || !sp_raw_moves) sp_post_motion(type, dx * look, dy * look);
         return;
     }
     sp_cmp_ptr_x += dx;
     sp_cmp_ptr_y += dy;
-    sp_mouse = p;
+    if (!raw) sp_pointer_offset = CGPointZero;  // a finger's or a pinch's place is its own
+    if (sp_apart()) sp_set_apart(sp_clamp_to_window(CGPointMake(p.x + sp_pointer_offset.x, p.y + sp_pointer_offset.y)));
+    else sp_mouse = p;
     sp_post_motion(type, dx, dy);
     sp_cursor_from_rects();
     sp_cursor_update();
@@ -378,6 +466,20 @@ static CGFloat sp_look_speed(void) {
     return isfinite(v) ? MAX(0.5, MIN(8, v)) : 2;  // the slider's 0.5 to 8
 }
 
+// The pointer stopped at the screen's edge while the cursor, apart, is short of the window's: raw
+// movement on into that edge moves the cursor alone. dx, dy: GameController's, y up as AppKit's.
+static void sp_raw_at_edge(CGFloat dx, CGFloat dy) {
+    CGSize b = sp_window.rootViewController.view.bounds.size;
+    CGPoint u = sp_to_uikit(sp_pointer);
+    CGFloat mx = (dx < 0 && u.x <= 2) || (dx > 0 && u.x >= b.width - 2) ? dx : 0;
+    CGFloat my = (dy > 0 && u.y <= 2) || (dy < 0 && u.y >= b.height - 2) ? dy : 0;
+    if (!mx && !my) return;
+    sp_set_apart(sp_clamp_to_window(CGPointMake(sp_mouse.x + mx, sp_mouse.y + my)));
+    sp_post_motion(sp_motion_type(), mx, -my);
+    sp_cursor_from_rects();
+    sp_cursor_update();
+}
+
 static void sp_raw_moved(float dx, float dy) {
     static float scale;
     if (!scale) scale = getenv("SP_MOUSELOOK_SCALE") ? atof(getenv("SP_MOUSELOOK_SCALE")) : 1;
@@ -387,6 +489,7 @@ static void sp_raw_moved(float dx, float dy) {
         sp_post_motion(sp_motion_type(), dx * scale, -dy * scale);
         return;
     }
+    if (sp_apart()) sp_raw_at_edge(dx, dy);
     sp_cmp_raw_x += dx;
     sp_cmp_raw_y -= dy;
     static int logged;
@@ -406,6 +509,12 @@ static void sp_set_mouse_frozen(BOOL frozen) {
                      sp_mouse.x, sp_mouse.y, sp_raw_moves ? "seen" : "not seen"].UTF8String);
     sp_mouse_frozen = frozen;
     sp_pointer_lock_update();
+    if (frozen || !sp_assistive_mouse() || !sp_pointer_by_mouse) return;
+    sp_set_apart(sp_mouse);
+    static int logged_apart;
+    if (sp_apart() && logged_apart++ < 20)
+        sp_stub_log([NSString stringWithFormat:@"input: cursor stays %.0f,%.0f from the pointer",
+                     sp_pointer_offset.x, sp_pointer_offset.y].UTF8String);
 }
 
 // Ignores a down for a button already down and an up for one already up: buttons can be reported
@@ -531,8 +640,15 @@ static int sp_cursor_hide_count;  // +hide minus +unhide; an +unhide while shown
 static BOOL sp_pointer_inside;    // a mouse or trackpad pointer is over the window
 static NSMutableArray *sp_cursor_rects;  // [view, rect, cursor], in the order added
 
+// A gamepad connected (GCController lists gamepads, not mice or keyboards): the look highlights are off
+// then, since a controller player doesn't pinch and the glow only distracts. SP_HOVER_CONTROLLER=1 keeps
+// them with a gamepad connected.
+static BOOL sp_gamepad_connected(void) {
+    return !getenv("SP_HOVER_CONTROLLER") && GCController.controllers.count > 0;
+}
+
 static void sp_cursor_update(void) {
-    sp_hover_layer.hidden = sp_pointer_inside;
+    sp_hover_layer.hidden = sp_pointer_inside || sp_gamepad_connected();
     if (!sp_cursor_view) return;
     BOOL show = sp_cursor_current && !sp_cursor_hide_count && sp_pointer_inside;
     sp_cursor_view.hidden = !show;
@@ -622,13 +738,30 @@ static void sp_pointer_lock_update(void) {
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures {
     return UIRectEdgeAll;
 }
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)c {
+    sp_keyboard_rotation(YES);
+    [super viewWillTransitionToSize:size withTransitionCoordinator:c];
+    [c animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+        sp_keyboard_rotation(NO);
+    }];
+}
 #endif
 @end
 
 // ---- the UIKit side: the scene's root view collects input
 
-@interface SPInputView : UIView <UIPointerInteractionDelegate>
+@interface SPInputView : UIView <UIPointerInteractionDelegate, UIEditMenuInteractionDelegate>
 @end
+
+#if !TARGET_OS_VISION
+// spkeyboard.m: the on-screen keyboard, for the focused box or the edit menu's Keyboard.
+static void sp_keyboard_menu(CGPoint at);
+static void sp_keyboard_focus(BOOL known, CGRect box);  // sphover.m: from the SPKeyboard addon's strip
+static BOOL sp_keyboard_up(void);
+static void sp_keyboard_forget(void);
+static void sp_keyboard_touched(CGPoint at);  // UIKit, in this view
+static void sp_kb_button_update(void);        // the Keyboard button: shown or not
+#endif
 
 // An iPhone's mouse goes through AssistiveTouch, and there neither UIKit nor GCMouse has every button
 // right. A left click is a touch of its own, a finger's type, and those are right; GCMouse learns of
@@ -637,9 +770,16 @@ static void sp_pointer_lock_update(void) {
 // has them right. So on an iPhone the left button comes from touches and the others from GCMouse,
 // except for buttons GCMouse has no input for (an MX Master's gesture button), which only the pointer
 // touch reports.
+// Not every iPhone makes that left click a touch: on an iPhone Duo (iOS 27.3 beta, AssistiveTouch's
+// Perform Touch Gestures off) no click touch ever came, and with GCMouse's left ignored and the pointer
+// touch's left masked off, left clicks did nothing in the game while the right button, from GCMouse,
+// worked (issue #121). So GCMouse has the left button too until a click touch shows this iPhone makes
+// them: GCMouse's late left on an iPhone that does comes after the touch, and is ignored from then on.
 static BOOL sp_assistive_mouse(void) {
     return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
 }
+
+static BOOL sp_click_touches;  // an AssistiveTouch left click has come as a touch (touchesBegan:)
 
 static UIEventButtonMask sp_gcmouse_mask;  // the buttons some GCMouse has an input for, as UIKit's bits
 
@@ -648,7 +788,10 @@ static void sp_watch_mouse(GCMouse *m) {
                  m.mouseInput.middleButton != nil, (unsigned long)m.mouseInput.auxiliaryButtons.count].UTF8String);
     // Left and right too: UIKit's button mask doesn't drop a button released while another is held.
     m.mouseInput.leftButton.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL pressed) {
-        if (!sp_assistive_mouse()) sp_mouse_button(0, pressed, sp_pointer);
+        if (!sp_assistive_mouse() || !sp_click_touches) sp_mouse_button(0, pressed, sp_pointer);
+        static int logged;
+        if (sp_assistive_mouse() && !sp_click_touches && logged++ < 5)
+            sp_stub_log(pressed ? "input: left down from GCMouse (no click touches yet)" : "input: left up from GCMouse");
     };
     m.mouseInput.rightButton.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL pressed) {
         sp_mouse_button(1, pressed, sp_pointer);
@@ -696,6 +839,25 @@ static double sp_chord_window(void) {
 #include "spkeys.m"
 #include "spwheel.m"
 #include "spchat.m"
+// ---- the touch edit menu (iPhone and iPad)
+//
+// With no hardware keyboard there's no Cmd+V or Cmd+C, so a gesture opens iOS's edit menu with Paste and
+// Copy. The game's view can't say when an edit box has focus (its selectedRange and
+// firstRectForCharacterRange: answer the same however its boxes are used, and it never asks for an input
+// context), so the gesture is the signal (and in game, for the keyboard, the SPKeyboard addon's strip:
+// spkeyboard.m). The menu's Paste is the system's, so its paste: reads the clipboard with no "Allow
+// Paste" prompt (spclipboard.m keeps the text), then presses Cmd+V for the game's own paste; Copy presses
+// Cmd+C, and the game writes the clipboard itself. Keyboard brings up the system keyboard, which types
+// into the game (spkeyboard.m); with a hardware keyboard connected, or the keyboard already up, it's left
+// out.
+//
+// The gesture is two fingers held still for half a second, the menu opening as they lift. It rides on the
+// chord rather than taking a finger count of its own, since each count already presses a button players
+// bind (a three-finger tap's middle click can be an autowalk toggle): the right button still goes down
+// at once and comes up at the lift, and a right press held that long without a move didn't interact
+// with an NPC under it (Anniversary, iPhone 16 Pro): only the menu came up.
+// The menu opens at the lift rather than during the hold, so a still moment in a two-finger mouselook
+// doesn't bring it up while the fingers are down, and any move past a tap's slop cancels it.
 #endif
 
 @implementation SPInputView {
@@ -713,6 +875,13 @@ static double sp_chord_window(void) {
     SPJoystick *_joystick;
     NSArray<SPKeyboardButton *> *_keyboardButtons;
 #endif
+    UIEditMenuInteraction *_edit_menu;    // attached only while the gesture's menu is up (sp_show_edit_menu:)
+    NSUInteger _edit_menu_gen;            // bumped on each show, so an older menu's dismissal leaves a newer one
+    UITouch *_press;                      // the first finger of the fingers down, for the edit menu's gesture
+    NSTimeInterval _press_at;             // when it landed
+    CGPoint _press_start;                 // where (UIKit)
+    NSUInteger _press_fingers;            // fingers that landed while it was down, it included
+    BOOL _press_moved;                    // it moved past a tap's slop
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -735,11 +904,25 @@ static double sp_chord_window(void) {
     for (GCMouse *m in GCMouse.mice) sp_watch_mouse(m);
     [NSNotificationCenter.defaultCenter addObserverForName:GCMouseDidConnectNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *n) { sp_watch_mouse(n.object); }];
+    // visionOS turns a game controller's buttons into pinches at the gaze point, and the client's own gamepad
+    // input doesn't get them (the sticks and face buttons read zero in GameController): this interaction
+    // hands the controller's events to the Game Controller framework alone (GCEventInteraction.h).
+    // SP_GAMEPAD_SYSTEM=1 leaves the controller to the system.
+    if (!getenv("SP_GAMEPAD_SYSTEM")) {
+        GCEventInteraction *gc = [[GCEventInteraction alloc] init];
+        gc.handledEventTypes = GCUIEventTypeGamepad;
+        [self addInteraction:gc];
+    }
+    // The look highlights follow whether a gamepad is connected (sp_gamepad_connected).
+    for (NSNotificationName name in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification])
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(NSNotification *n) { sp_cursor_update(); }];
     // Above the client's CAMetalLayer, which is added to this view's layer later.
     sp_hover_layer = [[SPHoverLayer alloc] initWithFrame:self.bounds];
     sp_hover_layer.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     sp_hover_layer.layer.zPosition = 1000;
     [self addSubview:sp_hover_layer];
+    sp_hover_layer.hidden = sp_gamepad_connected();  // a gamepad already connected
     sp_hover_test_grid();
     sp_cursor_view = [[UIView alloc] init];
     sp_cursor_view.userInteractionEnabled = NO;
@@ -854,6 +1037,110 @@ static double sp_chord_window(void) {
 - (UIEditingInteractionConfiguration)editingInteractionConfiguration {
     return UIEditingInteractionConfigurationNone;
 }
+
+// The interaction is on the view only from here until its menu is dismissed. Attached, it opens the menu
+// by itself on a mouse's or trackpad's secondary click, with a recognizer of its own, and the right press
+// never reached the game: no right-drag mouselook on an iPad, and an iPhone's AssistiveTouch right click
+// opened Copy and Paste (#120, #121; from 1.6.0, when it was always attached).
+// p: UIKit, in this view.
+- (void)sp_show_edit_menu:(CGPoint)p {
+    static int logged;
+    if (logged++ < 20) sp_stub_log("input: edit menu shown");
+    if (!sp_keyboard_up()) [self becomeFirstResponder];  // the keyboard's view would close it
+    if (!_edit_menu) {
+        _edit_menu = [[UIEditMenuInteraction alloc] initWithDelegate:self];
+        [self addInteraction:_edit_menu];
+    }
+    _edit_menu_gen++;
+    [_edit_menu presentEditMenuWithConfiguration:[UIEditMenuConfiguration configurationWithIdentifier:nil sourcePoint:p]];
+}
+
+// Off the view once the menu has gone, after its animation, unless the gesture showed it again meanwhile.
+// Paste and Copy go to this view as first responder and Keyboard's handler is the menu's own, so none of
+// them needs the interaction once it's gone.
+- (void)editMenuInteraction:(UIEditMenuInteraction *)interaction
+    willDismissMenuForConfiguration:(UIEditMenuConfiguration *)configuration
+                           animator:(id<UIEditMenuInteractionAnimating>)animator {
+    NSUInteger gen = _edit_menu_gen;
+    __weak SPInputView *weak = self;
+    [animator addCompletion:^{
+        SPInputView *me = weak;
+        if (!me || me->_edit_menu != interaction || me->_edit_menu_gen != gen) return;
+        [me removeInteraction:interaction];
+        me->_edit_menu = nil;
+    }];
+}
+
+// The system's own commands this view answers for (canPerformAction:): Copy, and Paste when the clipboard
+// holds text. Copy is always offered, since nothing says whether the game has a selection. Then Keyboard,
+// with the menu's point, where the iPhone's zoom centers when no box's focus is known.
+- (UIMenu *)editMenuInteraction:(UIEditMenuInteraction *)interaction
+           menuForConfiguration:(UIEditMenuConfiguration *)configuration
+               suggestedActions:(NSArray<UIMenuElement *> *)suggested {
+    if (sp_keyboard_up() || GCKeyboard.coalescedKeyboard) return [UIMenu menuWithChildren:suggested];
+    CGPoint at = configuration.sourcePoint;
+    UIAction *keyboard = [UIAction actionWithTitle:@"Keyboard" image:[UIImage systemImageNamed:@"keyboard"]
+                                        identifier:nil handler:^(UIAction *a) { sp_keyboard_menu(at); }];
+    return [UIMenu menuWithChildren:[suggested arrayByAddingObject:keyboard]];
+}
+
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+    if (action == @selector(paste:)) return UIPasteboard.generalPasteboard.hasStrings;  // asks nothing
+    if (action == @selector(copy:)) return YES;
+    // Nothing else, and not asked of UIKit: with Speak Selection on, UIKit's answer for the menu's Speak
+    // runs Accessibility's QuickSpeak, which fetches the selection by calling copy: here, and that pressed
+    // Cmd+C as the menu opened (a "c" typed into the login screen's password box; iPhone 16 Pro, iOS 27.2).
+    return NO;
+}
+
+// A Command held is a hardware keyboard's Cmd+V or Cmd+C, should the system ever route one here: the game
+// has that press already, so Paste only keeps the text and Copy does nothing.
+- (void)paste:(id)sender {
+    sp_clipboard_keep_paste();
+    sp_keyboard_forget();  // the box gains text the keyboard's buffer doesn't hold
+    static int logged;
+    if (logged++ < 5) sp_stub_log(sp_mod_flags & SPCommand ? "input: paste: with Command held" : "input: paste: (Cmd+V)");
+    if (!(sp_mod_flags & SPCommand)) sp_post_command_key(0x09, @"v");
+}
+
+- (void)copy:(id)sender {
+    static int logged;
+    if (logged++ < 5) sp_stub_log("input: copy: (Cmd+C)");
+    if (!(sp_mod_flags & SPCommand)) sp_post_command_key(0x08, @"c");
+}
+
+// The edit menu's gesture: a finger that's the only touch starts it, fingers landing while it's down join
+// (a pointer's touch, a pencil, or an AssistiveTouch click ends it).
+// t: just added to _touches.
+- (void)sp_press_began:(UITouch *)t {
+    if (!sp_finger(t)) {
+        _press = nil;
+    } else if (_touches.count == 1) {
+        _press = t;
+        _press_at = t.timestamp;
+        _press_start = [t locationInView:self];
+        _press_fingers = 1;
+        _press_moved = NO;
+    } else if (_press) {
+        _press_fingers++;
+    }
+}
+
+- (void)sp_press_moved:(NSSet<UITouch *> *)touches {
+    if (!_press || ![touches containsObject:_press]) return;
+    CGPoint p = [_press locationInView:self];
+    if (hypot(p.x - _press_start.x, p.y - _press_start.y) > 10) _press_moved = YES;
+}
+
+// When the last finger lifts: two fingers, still, for 0.5 s or more.
+- (void)sp_press_ended:(NSSet<UITouch *> *)touches {
+    if (!_press || _touches.count) return;
+    NSTimeInterval held = touches.anyObject.timestamp - _press_at;
+    BOOL show = !_press_moved && _press_fingers == 2 && held >= 0.5;
+    CGPoint at = [_press locationInView:self];
+    _press = nil;
+    if (show) [self sp_show_edit_menu:at];
+}
 #endif
 
 #if !TARGET_OS_VISION
@@ -865,7 +1152,8 @@ static double sp_chord_window(void) {
 // Mac window does. The launcher's screens are presented over the root, not in it, so they keep the strip.
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     if (![super pointInside:point withEvent:event]) return NO;
-    return !sp_told_rect.size.width || CGRectContainsPoint(sp_game_rect(), point);
+    // Apart, the pointer can be over the strip with the cursor in the game: its clicks are the cursor's.
+    return !sp_told_rect.size.width || sp_apart() || CGRectContainsPoint(sp_game_rect(), point);
 }
 #endif
 
@@ -873,13 +1161,21 @@ static double sp_chord_window(void) {
     [super didMoveToWindow];
     if (self.window) [self becomeFirstResponder];
 #if !TARGET_OS_VISION
-    else [self sp_suspend_touch:nil];
+    if (!self.window) [self sp_suspend_touch:nil];
+    // The Keyboard button's first showing: nothing else updates it before the keyboard's first use (the
+    // strip, which would, never shows on the login and character screens). Next turn, once this view is
+    // the root view controller's.
+    if (self.window) dispatch_async(dispatch_get_main_queue(), ^{ sp_kb_button_update(); });
 #endif
 }
 
+// Apart, the cursor stays where it is: the pointer may have moved meanwhile unseen (between a click's
+// hover ending and the next beginning).
 - (void)sp_pointer_entered:(CGPoint)p {
     sp_pointer = p;
-    if (!sp_mouse_frozen) sp_mouse = p;
+    sp_pointer_by_mouse = YES;
+    if (sp_apart()) sp_set_apart(sp_mouse);
+    else if (!sp_mouse_frozen) sp_mouse = p;
     sp_pointer_inside = YES;
     _hover_in_game = YES;
     sp_post(sp_event(SPMouseEntered));
@@ -900,7 +1196,7 @@ static double sp_chord_window(void) {
 - (void)hover:(UIHoverGestureRecognizer *)g {
     CGPoint u = [g locationInView:self];
     CGPoint p = sp_from_uikit(u);
-    BOOL in_game = CGRectContainsPoint(sp_game_rect(), u);
+    BOOL in_game = sp_apart() || CGRectContainsPoint(sp_game_rect(), u);  // apart, the cursor is in the game
     switch (g.state) {
     case UIGestureRecognizerStateBegan:
         if (in_game) {
@@ -997,6 +1293,13 @@ static double sp_chord_window(void) {
         }
         [_touches addObject:t];
 #if !TARGET_OS_VISION
+        if (sp_finger(t)) sp_pointer_offset = CGPointZero;  // the cursor goes where the finger lands
+#endif
+        if (!sp_click_touches && sp_assistive_mouse() && t.type == UITouchTypeDirect && t.majorRadiusTolerance == 0) {
+            sp_click_touches = YES;
+            sp_stub_log("input: AssistiveTouch clicks come as touches; the left button is theirs from now on");
+        }
+#if !TARGET_OS_VISION
         // The square is a separate UIKit touch, never a chord finger or the mouse's position. Latch
         // the button now so releasing the thumb before this finger or Pencil cannot change its up.
         // Pencil uses the modifier without joining finger chords or remapping hardware mouse buttons.
@@ -1004,6 +1307,8 @@ static double sp_chord_window(void) {
             [_finger_button setObject:@(UIEventButtonMaskSecondary) forKey:t];
             continue;
         }
+        sp_keyboard_touched([t locationInView:self]);  // the box typed in may have lost focus, or another have it
+        [self sp_press_began:t];
         // A chord starts with a finger that's the only touch, and takes fingers until it's resolved.
         if (sp_finger(t) && (_chord.count || _touches.count == 1)) {
             [_chord addObject:t];
@@ -1092,8 +1397,10 @@ static double sp_chord_window(void) {
         [_finger_button removeObjectForKey:t];
     }
     if (!_chord.count) _chord_gen++;
-    if ([self sp_by_first] && _touches.count && _touches.firstObject != first)
+    if ([self sp_by_first] && _touches.count && _touches.firstObject != first) {
         sp_pointer = [self sp_location:_touches.firstObject];
+        sp_pointer_by_mouse = [self sp_raw:_touches.firstObject];
+    }
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -1101,6 +1408,9 @@ static double sp_chord_window(void) {
     for (SPKeyboardButton *button in _keyboardButtons) [button syncWithEvent:event];
 #endif
     if (!_touches.count || ![touches intersectsSet:[NSSet setWithArray:_touches]]) return;
+#if !TARGET_OS_VISION
+    [self sp_press_moved:touches];
+#endif
     if (_chord.count) return;  // the press, and the moves after it, wait for the chord (sp_chord_resolve)
     UITouch *mover = [self sp_mover:touches];
     CGPoint p = [touches containsObject:mover] ? [self sp_location:mover] : sp_pointer;
@@ -1123,6 +1433,9 @@ static double sp_chord_window(void) {
     CGPoint p = _touches.count > touches.count ? sp_pointer : [self sp_location:[self sp_mover:touches]];
     [self sp_remove:touches];
     [self sp_buttons:[self sp_mask:event touches:touches] at:p];
+#if !TARGET_OS_VISION
+    [self sp_press_ended:touches];
+#endif
 }
 
 // When the last touch is cancelled, buttons it had down stay down while GCMouse says they're held (it
@@ -1130,6 +1443,9 @@ static double sp_chord_window(void) {
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     CGPoint p = [self sp_location:[self sp_mover:touches]];
     [self sp_remove:touches];
+#if !TARGET_OS_VISION
+    _press = nil;
+#endif
     if (_touches.count) {
         [self sp_buttons:[self sp_mask:event touches:touches] at:sp_pointer];
         return;
@@ -1238,12 +1554,14 @@ static UIViewController *sp_make_root_view_controller(void) {
     sp_set_mouse_frozen(frozen);
 }
 // p: AppKit screen coordinates. The visionOS pointer can't be moved, so only the client's cursor moves;
-// the next pointer move brings it back to the pointer (unless frozen).
+// the next pointer move brings it back to the pointer (unless frozen). An iPhone's cursor stays apart
+// from the pointer instead, as a Mac's pointer would be where it was warped to.
 + (void)sp_warpMouseTo:(CGPoint)p {
     static int logged;
     if (logged++ < 20)
         sp_stub_log([NSString stringWithFormat:@"input: cursor warped to %.0f,%.0f", p.x, p.y].UTF8String);
-    sp_mouse = p;
+    if (sp_assistive_mouse() && !sp_mouse_frozen) sp_set_apart(p);
+    else sp_mouse = p;
     sp_cursor_update();
 }
 + (BOOL)sp_cursorVisible {
@@ -1490,13 +1808,27 @@ static void sp_send_to_tracking_areas(id view, NSEvent *e, NSUInteger option, SE
 
 static char sp_app_delegate_key;
 
+// The quit drill ($SP_QUIT_DRILL=<seconds>, run.sh): terminate: from the client's own event pump, as its Exit
+// Game and Quit do, that many seconds after the pump's first call, so the way back to the start screen
+// (spuikit.m's sp_terminate_now, the launcher's sp_relaunch) is tested without a tap. Once.
+static void sp_quit_drill(NSApplication *app) {
+    static double at = -1;
+    if (at < 0) at = getenv("SP_QUIT_DRILL") ? CFAbsoluteTimeGetCurrent() + atof(getenv("SP_QUIT_DRILL")) : 0;
+    if (!at || CFAbsoluteTimeGetCurrent() < at) return;
+    at = 0;
+    sp_stub_log("quit drill: -[NSApplication terminate:]");
+    [app terminate:nil];
+}
+
 @implementation NSApplication (SPEvent)
 - (id)nextEventMatchingMask:(uint64_t)mask untilDate:(id)date inMode:(id)mode dequeue:(BOOL)dequeue {
     SP_LOG_ONCE("-[NSApplication nextEventMatchingMask:untilDate:inMode:dequeue:] (pumps UIKit)");
+    sp_quit_drill(self);
     // Pump UIKit only when nothing is queued, so a burst of input drains before more is collected.
     if (!sp_events.count) sp_uikit_pump(NO);
     sp_window_track_scene();
     sp_key_repeats();
+    sp_touchpad_poll();
     for (NSUInteger i = 0; i < sp_events.count; i++) {
         SPEvent *e = sp_events[i];
         if (!(mask & (1ull << e->type))) continue;
