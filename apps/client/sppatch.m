@@ -494,8 +494,10 @@ static NSString *no_identity(NSString **line) {
             *line = @"the signing identity isn't listed in the app's profiles";
             break;
     }
+    // Both companions send one: the Mac's when its setting is on, the Windows and Linux tool's at every run.
     return [why stringByAppendingFormat:@" Slashplayed Companion on your Mac sends one when Update Games on This Device is "
-                                        @"on: turn it on, then press Play with this %@ connected.", noun];
+                                        @"on: turn it on, then press Play with this %@ connected. Set up from Windows or "
+                                        @"Linux? Run slashplayed-companion again with this %@ connected.", noun, noun];
 }
 
 // ---- the install on the device

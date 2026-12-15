@@ -224,6 +224,37 @@ pub struct Identity {
     pub cert_der: Vec<u8>,
 }
 
+/// The identity as the device app's launcher takes it (apps/client/spsign.m's sp_identity_import): a .p12 of
+/// the key and its certificate, and the random password that opens it, for Library/spidentity.p12 and .pass.
+/// The device signs a game's program with it when it installs or updates one, with no Mac, and the profiles
+/// this run made list this certificate, so what it signs loads. Both are credentials: zeroed when dropped,
+/// and never logged (only the .p12's size).
+pub struct DeviceIdentity {
+    pub p12: Zeroizing<Vec<u8>>,
+    pub password: Zeroizing<String>,
+}
+
+/// Built as isideload's CertificateIdentity::as_p12 builds it (the writer research/isideload showed the
+/// launcher's SecPKCS12Import accepts, and that a device then installed a game signed with it), with the
+/// same library. Its errors are only said to have happened: they could carry the certificate's subject,
+/// which names the person.
+pub fn device_identity(id: &Identity) -> Result<DeviceIdentity, Report> {
+    let mut bytes = Zeroizing::new([0u8; 24]);
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut bytes[..]);
+    let password = Zeroizing::new(hex::encode(&bytes[..]));
+    let failed = |_| report!("couldn't package the signing key for the device");
+    let key_der = Zeroizing::new(id.key.to_pkcs8_der()?.as_bytes().to_vec());
+    let cert = p12_keystore::Certificate::from_der(&id.cert_der).map_err(|_| report!("couldn't read the certificate"))?;
+    // The bag attribute that pairs the key with its certificate: the same bytes on both, whatever they are
+    // (isideload takes SHA-1's first 8; SHA-256's are as good, and already a dependency).
+    let local_key_id = <sha2::Sha256 as sha2::Digest>::digest(&key_der[..])[..8].to_vec();
+    let chain = p12_keystore::PrivateKeyChain::new(local_key_id, p12_keystore::PrivateKey::from_der(&key_der).map_err(failed)?, vec![cert]);
+    let mut store = p12_keystore::KeyStore::new();
+    store.add_entry(MACHINE_NAME, p12_keystore::KeyStoreEntry::PrivateKeyChain(chain));
+    let p12 = Zeroizing::new(store.writer(&password).write().map_err(failed)?);
+    Ok(DeviceIdentity { p12, password })
+}
+
 fn csr(key: &RsaPrivateKey) -> Result<String, Report> {
     let mut params = CertificateParams::new(vec![])?;
     let mut dn = DistinguishedName::new();
@@ -385,6 +416,34 @@ pub async fn profiles(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key and a self-signed certificate of our own, made here: no Apple certificate in the repo.
+    fn test_identity() -> Identity {
+        let key = RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
+        let pem = Zeroizing::new(key.to_pkcs8_pem(LineEnding::LF).unwrap().to_string());
+        let pair = KeyPair::from_pkcs8_pem_and_sign_algo(&pem, &PKCS_RSA_SHA256).unwrap();
+        let cert = CertificateParams::new(vec![]).unwrap().self_signed(&pair).unwrap();
+        Identity { key, cert_der: cert.der().to_vec() }
+    }
+
+    /// What the device gets opens with its password alone, and holds exactly the one key with its
+    /// certificate (spsign.m refuses anything but one identity), as this run signed the app with.
+    #[test]
+    fn device_identity_is_the_key_and_its_certificate() {
+        let id = test_identity();
+        let sent = device_identity(&id).unwrap();
+        assert_eq!(sent.password.len(), 48);
+        assert!(sent.password.bytes().all(|b| b.is_ascii_hexdigit()), "a password the launcher reads as typed");
+        let store = p12_keystore::KeyStore::from_pkcs12(&sent.p12, &sent.password, p12_keystore::Pkcs12ImportPolicy::Strict).unwrap();
+        assert_eq!(store.entries_len(), 1);
+        let (_, chain) = store.private_key_chain().expect("a key with its certificate");
+        assert_eq!(chain.certs().len(), 1);
+        assert_eq!(chain.certs()[0].as_der(), &id.cert_der[..]);
+        assert_eq!(chain.key().as_der(), id.key.to_pkcs8_der().unwrap().as_bytes());
+        assert!(p12_keystore::KeyStore::from_pkcs12(&sent.p12, "not it", p12_keystore::Pkcs12ImportPolicy::Strict).is_err());
+        // A new password every time.
+        assert_ne!(*device_identity(&id).unwrap().password, *sent.password);
+    }
 
     fn cert(name: Option<&str>, serial: Option<&str>, days: u64) -> DevelopmentCertificate {
         let exp = std::time::SystemTime::now() + std::time::Duration::from_secs(days * 86400);

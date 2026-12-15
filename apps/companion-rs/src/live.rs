@@ -25,6 +25,9 @@ pub struct Live {
     /// What the device keeps of the sign-in (account::device_token). A credential.
     device_token: Option<Zeroizing<Vec<u8>>>,
     signing: Option<(provision::Identity, Vec<u8>, Vec<u8>)>,
+    /// The identity for the device (provision::device_identity), made while signing, sent in step 6. A
+    /// credential.
+    device_identity: Option<provision::DeviceIdentity>,
     afc: Option<AfcClient>,
 }
 
@@ -37,6 +40,7 @@ impl Live {
             session: None,
             device_token: None,
             signing: None,
+            device_identity: None,
             afc: None,
         })
     }
@@ -135,6 +139,8 @@ impl Backend for Live {
             },
         )?;
         drop(key_pem);
+        // The same key and certificate, for the device to sign games with (step 6): made now, as the key goes.
+        self.device_identity = Some(provision::device_identity(&id)?);
         drop(id);
         ui.say("signed");
         let ipa = self.scratch.path().join("Slashplayed.ipa");
@@ -175,5 +181,14 @@ impl Backend for Live {
         device::put(self.afc()?, "Library/spappletoken.json", &t).await?;
         drop(t);
         Ok(true)
+    }
+
+    async fn send_identity(&mut self) -> Result<usize, Report> {
+        let id = self.device_identity.take().ok_or_else(|| report!("no signing key for the device"))?;
+        let afc = self.afc()?;
+        // The password last: the launcher imports only a pair, and wipes a lone .p12 (push-identity.sh's order).
+        device::put(afc, device::IDENTITY_PATH, &id.p12).await?;
+        device::put(afc, device::IDENTITY_PASSWORD_PATH, id.password.as_bytes()).await?;
+        Ok(id.p12.len())
     }
 }

@@ -30,6 +30,10 @@ use crate::flow::{DeviceInfo, Event, Frontend, Wait};
 pub const HOST_NAME: &str = "Slashplayed";
 /// Where the launcher finds its RemotePairing record (Pairing.devicePath).
 pub const PAIRING_PATH: &str = "Library/sppairing.plist";
+/// The signing identity the launcher imports into its keychain and wipes (apps/client/spsign.m), with which
+/// the device signs the games it installs and updates.
+pub const IDENTITY_PATH: &str = "Library/spidentity.p12";
+pub const IDENTITY_PASSWORD_PATH: &str = "Library/spidentity.pass";
 
 #[derive(Clone)]
 pub struct Device {
