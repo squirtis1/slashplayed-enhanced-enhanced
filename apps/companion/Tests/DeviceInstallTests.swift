@@ -139,8 +139,8 @@ final class DeviceInstallTests: XCTestCase {
                 var line: NSString?
                 XCTAssertTrue(sp_addons_place(addons.path, game.path, flavor.rawValue, hover, &line), "\(String(describing: line))")
                 let installed = game.appending(path: "Interface/AddOns")
-                var expected: Set<String> = ["SPMovie"]
-                if hover { expected.insert("SPHover") }
+                // SPHover on the headset, SPKeyboard (upstream's, for the on-screen keyboard) on the iPad and iPhone.
+                var expected: Set<String> = ["SPMovie", hover ? "SPHover" : "SPKeyboard"]
                 if flavor == .forever { expected.insert("SPTouchBars") }
                 XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: installed.path)), expected)
                 for name in expected {
@@ -170,7 +170,8 @@ final class DeviceInstallTests: XCTestCase {
         let lua = game.appending(path: "Interface/AddOns/SPTouchBars/SPTouchBars.lua")
         let toc = game.appending(path: "Interface/AddOns/SPTouchBars/SPTouchBars.toc")
         try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: lua.path)
-        XCTAssertEqual(place(), "addons: 5 up to date")
+        // SPMovie's and SPKeyboard's .toc and .lua, and SPTouchBars' three files.
+        XCTAssertEqual(place(), "addons: 7 up to date")
         XCTAssertEqual(try lua.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                        Date(timeIntervalSince1970: 1))
         let saved = game.appending(path: "WTF/Account/Test/SavedVariables/SPTouchBars.lua")
@@ -179,13 +180,13 @@ final class DeviceInstallTests: XCTestCase {
         try layout.write(to: saved)
         try Data("-- old touch bars".utf8).write(to: lua)
         try fm.removeItem(at: toc)
-        XCTAssertEqual(place(), "addons: 3 up to date, wrote SPTouchBars/SPTouchBars.toc SPTouchBars/SPTouchBars.lua")
+        XCTAssertEqual(place(), "addons: 5 up to date, wrote SPTouchBars/SPTouchBars.toc SPTouchBars/SPTouchBars.lua")
         XCTAssertEqual(try Data(contentsOf: lua), try Data(contentsOf: addons.appending(path: "SPTouchBars/SPTouchBars.lua")))
         XCTAssertEqual(try Data(contentsOf: saved), layout)
         // Missing or damaged artwork is repaired just like addon source, without touching layout.
         let texture = game.appending(path: "Interface/AddOns/SPTouchBars/SPTouchBars.tga")
         try Data("damaged texture".utf8).write(to: texture)
-        XCTAssertEqual(place(), "addons: 4 up to date, wrote SPTouchBars/SPTouchBars.tga")
+        XCTAssertEqual(place(), "addons: 6 up to date, wrote SPTouchBars/SPTouchBars.tga")
         XCTAssertEqual(try Data(contentsOf: texture),
                        try Data(contentsOf: addons.appending(path: "SPTouchBars/SPTouchBars.tga")))
         XCTAssertEqual(try Data(contentsOf: saved), layout)
