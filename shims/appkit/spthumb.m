@@ -27,6 +27,17 @@ static CGFloat sp_control_alpha(BOOL pressed, BOOL moving) {
     return moving ? 0.6 : pressed ? 1 : MIN(1, sp_controls_opacity());
 }
 
+// A light tap of the Taptic Engine as a button goes down: R, the on-screen keys (spkeys.m), and the SPTouchBars
+// addon's buttons in game (its presses reach sphover.m through the SPKeyboard addon's strip). The joystick
+// gives none, and the wheel ticks per notch instead (spwheel.m). One generator, kept prepared, so the tap lands
+// with the touch; an iPad without a Taptic Engine, or iOS with System Haptics off, makes it do nothing.
+static void sp_press_haptic(void) {
+    static UIImpactFeedbackGenerator *generator;
+    if (!generator) generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [generator impactOccurred];
+    [generator prepare];
+}
+
 // Every button moves the same way, as the joystick's ↔ handle always has: rest one finger on it, alone
 // and still, for sp_move_hold seconds while its outline fills, then drag; lift to drop it there. Alone,
 // so a thumb holding R or Shift while the other hand taps the game never unlocks it: any other touch on
@@ -243,6 +254,7 @@ static BOOL sp_thumb_touch_active(UITouch *touch) {
         _thumbTouch = touch;
         _dragging = NO;
         [self setHighlighted:YES];
+        sp_press_haptic();
         __weak SPThumbButton *weakSelf = self;
         [_hold startWithTouch:touch event:event fired:^{ [weakSelf beginMove]; }];
         break;

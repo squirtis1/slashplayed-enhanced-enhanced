@@ -89,6 +89,10 @@ before it completes, cancels it, so holding **R** or **Shift** while you play ne
 the camera in, down zooms it out. Scrolls go where you last tapped, so after tapping OpenMap's map it
 zooms the map instead.
 
+On an iPhone, **R** and every keyboard button give a light vibration as you press them, and the Scroll
+Wheel ticks per notch; so do Forever's touch-bar buttons. The joystick doesn't. Turn off the iPhone's
+**Settings > Sounds & Haptics > System Haptics** to stop it.
+
 **Reset Button Positions** restores every button's default location. Sizes and positions are saved
 on this device and stay inside the available screen area after resizing or rotation. Hiding a held
 button, resizing it, or leaving the app releases its key and cancels pending move gestures.

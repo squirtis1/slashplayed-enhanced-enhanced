@@ -160,6 +160,7 @@ static const CGFloat sp_keyboard_default_size = 44, sp_keyboard_min_size = 22, s
         _touch = touch;
         if (!_tap) { sp_touch_key(_usage, YES); _keyDown = YES; }
         [self setHighlighted:YES];
+        sp_press_haptic();  // on the press, for tap keys too: they act on the lift, but the finger is down now
         __weak SPKeyboardButton *weakSelf = self;
         [_hold startWithTouch:touch event:event fired:^{
             SPKeyboardButton *self = weakSelf;

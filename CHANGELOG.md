@@ -8,6 +8,11 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Added
 
+- A light vibration as you press the keyboard buttons (Ctrl, Shift, Alt, Tab, Space, ESC, Layout,
+  and Chat), the R button, and Forever's touch-bar buttons (spells, utility, Interact, Target, the
+  set switch, and Map), like the Scroll Wheel's tick. The joystick doesn't vibrate. It's on iPhone
+  only (iPads have no vibration motor), and the iPhone's Settings > Sounds & Haptics > System
+  Haptics turns it off.
 - Your own chat quick picks (Settings > Controls > Chat): save /commands or phrases, and they show
   first in the chat bar's quick row, after the channels.
 - An Addons page for each game (Settings > Games > a game > Addons), in two matching sections:

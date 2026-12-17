@@ -545,6 +545,18 @@ invoke(SPTouchBarsInteract, "OnMouseDown", "LeftButton")
 cx, cy = 795, 395; tick()
 mouse = false; invoke(SPTouchBarsInteract, "OnMouseUp", "LeftButton")
 check(SPTouchBarsInteract.x == 800 and SPTouchBarsInteract.y == 400, "Interact snaps to the grid as well")
+-- Each left press of a spell, utility, or control button counts a press for SPKeyboard to send, which the
+-- shim answers with a haptic tap; without SPKeyboard (the headset) there's nothing to call.
+local hapticPresses = 0
+SPKeyboard_Press = function() hapticPresses = hapticPresses + 1 end
+for _, button in ipairs({ SPTouchBarsSpell1, SPTouchBarsUtility1, SPTouchBarsInteract, SPTouchBarsMap }) do
+    invoke(button, "OnMouseDown", "LeftButton"); invoke(button, "OnMouseUp", "LeftButton")
+end
+invoke(SPTouchBarsSpell1, "OnMouseDown", "RightButton")
+check(hapticPresses == 4, "a left press of a spell, utility, or control button counts one haptic press")
+SPKeyboard_Press = nil
+invoke(SPTouchBarsSpell1, "OnMouseDown", "LeftButton"); invoke(SPTouchBarsSpell1, "OnMouseUp", "LeftButton")
+check(true, "a press with no SPKeyboard_Press doesn't fail")
 mouse, cx, cy = true, SPTouchBarsTarget:GetCenter()
 invoke(SPTouchBarsTarget, "OnMouseDown", "LeftButton")
 mouse = false; invoke(SPTouchBarsTarget, "OnMouseUp", "LeftButton")

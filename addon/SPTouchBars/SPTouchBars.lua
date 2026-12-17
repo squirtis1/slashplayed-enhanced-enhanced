@@ -509,7 +509,13 @@ local function makeEditable(button)
         if self.kind == "utility" then layoutUtility() else position(self) end
     end)
     button:HookScript("OnMouseDown", function(self, mouse)
-        if mouse == "LeftButton" then self.pressed = true; paintButton(self) end
+        if mouse == "LeftButton" then
+            self.pressed = true
+            paintButton(self)
+            -- A tap of the iPhone's Taptic Engine: SPKeyboard sends the press to the shim (on the headset,
+            -- where SPKeyboard isn't installed, there's no such function).
+            if SPKeyboard_Press then SPKeyboard_Press() end
+        end
     end)
     button:HookScript("OnMouseUp", function(self, mouse)
         if mouse == "LeftButton" then self.pressed = false; paintButton(self) end
