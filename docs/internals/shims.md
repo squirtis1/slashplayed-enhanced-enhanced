@@ -202,7 +202,8 @@ and scroll events and `NSTextInputClient`), with no event taps. `spevent.m`:
   text-input answers are the same however its boxes are used), so the `SPKeyboard` addon says: each
   frame it asks the game for the box with keyboard focus and sends that box's rect over the same pixel
   strip SPHover uses (frames marked `K` rather than `W`), with a count of edit boxes' `SetFocus` calls,
-  so focusing the same box again (Say with chat open) is news too. `spkeyboard.m` brings the system
+  so focusing the same box again (Say with chat open) is news too, and then a count of SPTouchBars'
+  presses (Press haptics, below). `spkeyboard.m` brings the system
   keyboard up when a box gains focus and closes it when no box has it, unless a hardware keyboard is
   connected; Done on the bar above it closes it too. That Done is a plain `UIButton`, not a toolbar's:
   pressing a Liquid Glass bar button moves UIKit's touch delivery onto its frame-paced update cycle,
@@ -500,6 +501,15 @@ is a separate composer with its own text field.
   and touch key sets, so releasing
   one source cannot release a key still held by the other. Modifiers emit `flagsChanged`, Space uses
   normal key events and repeat, and event-touch inspection settles simultaneous modifier/game delivery.
+- **Press haptics (iPhone).** R and each keyboard square give one light `UIImpactFeedbackGenerator` tap
+  as their touch begins (`sp_press_haptic`, spthumb.m; tap keys too, though they act on the lift); the
+  Scroll Wheel keeps its per-notch selection tick, and the joystick gives none. SPTouchBars' buttons are
+  the game's frames, and an addon's only way out is pixels, so a left press of any of them calls
+  `SPKeyboard_Press`, a global SPKeyboard defines, which steps a press count at the end of SPKeyboard's
+  strip message. `sphover.m` taps on each change of that count (one tap for presses in the same frame),
+  a frame or two after the touch, and passes the focus part on only when it changed, so a press never
+  brings back a keyboard closed with Done. An SPKeyboard older than the count sends none, which reads
+  as a count that never changes.
 - **Thumb modifier (iPhone and iPad).** `spthumb.m`, included by `spevent.m`, draws a resizable R
   square above the game. Its touch belongs to its own UIKit control, never to the game's mouse or
   finger chords. Holding it latches a new game finger or Apple Pencil touch to the right button until

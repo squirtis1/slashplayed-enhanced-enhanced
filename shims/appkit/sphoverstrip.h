@@ -1,5 +1,6 @@
 // Decoder for the SPHover and SPKeyboard addons' pixel strip (addon/SPHover/SPHover.lua has the format;
-// SPKeyboard's frames are 'V' 'K', and its message holds at most one rect, then a byte the decoder skips).
+// SPKeyboard's frames are 'V' 'K', and its message holds at most one rect, then with a rect a focus count
+// the decoder skips, then a press count, sph_keyboard_presses).
 // Plain C, so addon/test can run it on the Mac against the addon's own output.
 
 #include <stdint.h>
@@ -68,4 +69,11 @@ static int sph_feed(sph_assembler *a, const uint8_t frame[SPH_FRAME_BYTES], sph_
     }
     *n = total;
     return SPH_MESSAGE;
+}
+
+// SPKeyboard's press count (a message's last byte: after its n rects, 0 or 1, each with its focus count), which
+// SPTouchBars' buttons step on each press (SPKeyboard_Press). Read after an SPH_MESSAGE. An addon older than
+// it sent no such byte, and a chunk's unused payload is zeros, so that reads as a count that never changes.
+static int sph_keyboard_presses(const sph_assembler *a, int n) {
+    return a->data[2 + n * 7];
 }

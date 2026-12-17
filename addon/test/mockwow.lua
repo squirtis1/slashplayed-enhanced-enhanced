@@ -5,7 +5,9 @@
 -- With a third argument, focus, it runs SPKeyboard.lua instead: no box has focus for the first half of
 -- the frames, then the mock UI's edit box does (SetFocus), and the rect expected is that box's; two frames
 -- before the end its SetFocus is called again, as choosing Say with chat open does, which has to send a
--- new message with the same rect.
+-- new message with the same rect. With press instead of focus, the same, and SPTouchBars' presses
+-- (SPKeyboard_Press) on the third frame, before any box has focus, and on the last, with one: each has to
+-- send a new message, whose press count decode.c checks.
 
 local SCREEN_W, SCREEN_H = 1366, 768  -- UIParent units at effective scale 1 (16:9, 768 tall)
 
@@ -114,7 +116,8 @@ for i = 1, 60 do  -- enough rects for several chunks
     button("Button", UIParent, { 20 + i * 4, 100 + i * 5, 10, 10 }, nil, { 20 + i * 4, 100 + i * 5, 10, 10 })
 end
 
-local focusMode = arg[3] == "focus"
+local pressMode = arg[3] == "press"
+local focusMode = arg[3] == "focus" or pressMode
 if focusMode then
     -- A box scaled down, so its rect has to come out times its effective scale.
     editBox.scale = 0.5
@@ -137,6 +140,7 @@ for frame = 1, tonumber(arg[2]) do
         focus = editBox
         editBox:SetFocus()
     end
+    if pressMode and (frame == 3 or frame == tonumber(arg[2])) then SPKeyboard_Press() end
     strip.scripts.OnUpdate(strip, 1 / 60)
     local line = {}
     for i, t in ipairs(strip.textures) do

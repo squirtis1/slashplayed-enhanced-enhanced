@@ -23,6 +23,19 @@ __asm__(".linker_option \"-framework\", \"Metal\"");
 static CALayer *sp_hover_metal_layer;
 static sph_assembler sp_hover_asm, sp_hover_focus_asm;
 static int sp_hover_misses = 1000;  // frames since a valid strip
+#if !TARGET_OS_VISION
+// The SPKeyboard strip's last press count (-1 until a message since the strip appeared) and focus part.
+static int sp_hover_presses = -1, sp_hover_focus_len = -1;
+static uint8_t sp_hover_focus_bytes[9];
+#endif
+// Starts the SPKeyboard strip over, as when it's gone or the layer is new: the next message is passed on whole
+// and sets the press count afresh.
+static void sp_hover_focus_reset(void) {
+    sph_reset(&sp_hover_focus_asm);
+#if !TARGET_OS_VISION
+    sp_hover_presses = sp_hover_focus_len = -1;
+#endif
+}
 static BOOL sp_hover_cropped, sp_hover_testing;
 
 // 0..7 (r << 2 | g << 1 | b) for one pixel, by thresholding each channel at half.
@@ -94,7 +107,7 @@ static void sp_hover_frame(const uint8_t *rows, CGFloat height) {
         // Hidden UI, a loading screen, glue screens (no addons there): no highlights, and no box has focus.
         if (++sp_hover_misses == 30) {
             sph_reset(&sp_hover_asm);
-            sph_reset(&sp_hover_focus_asm);
+            sp_hover_focus_reset();
             if (!sp_hover_testing) sp_hover_set_rects(NULL, 0);
 #if !TARGET_OS_VISION
             sp_keyboard_focus(NO, CGRectNull);
@@ -111,8 +124,20 @@ static void sp_hover_frame(const uint8_t *rows, CGFloat height) {
     int n;
 #if !TARGET_OS_VISION
     if (kind == 'K') {
-        if (sph_feed(&sp_hover_focus_asm, frame, rects, &n) == SPH_MESSAGE)
-            sp_keyboard_focus(YES, n ? CGRectMake(rects[0].x, rects[0].y, rects[0].w, rects[0].h) : CGRectNull);
+        if (sph_feed(&sp_hover_focus_asm, frame, rects, &n) != SPH_MESSAGE) return;
+        // A changed press count is a press of an SPTouchBars button since the last message: a tap of the
+        // Taptic Engine (one for presses that land in the same frame). The first message after the strip
+        // appears only sets where the count stands.
+        int presses = sph_keyboard_presses(&sp_hover_focus_asm, n);
+        if (sp_hover_presses >= 0 && presses != sp_hover_presses) sp_press_haptic();
+        sp_hover_presses = presses;
+        // The focus part (the rect and its focus count): a message that only counted a press leaves it as it
+        // was, and passing it on again would bring back a keyboard closed with Done.
+        int len = 2 + n * 7;
+        if (len == sp_hover_focus_len && !memcmp(sp_hover_focus_bytes, sp_hover_focus_asm.data, len)) return;
+        sp_hover_focus_len = len;
+        memcpy(sp_hover_focus_bytes, sp_hover_focus_asm.data, len);
+        sp_keyboard_focus(YES, n ? CGRectMake(rects[0].x, rects[0].y, rects[0].w, rects[0].h) : CGRectNull);
         return;
     }
 #endif
@@ -254,7 +279,7 @@ static void sp_hover_attach(CALayer *layer) {
         sp_hover_metal_layer = layer;
         sp_hover_cropped = NO;  // the new layer shows the whole drawable until a strip is seen
         sph_reset(&sp_hover_asm);
-        sph_reset(&sp_hover_focus_asm);
+        sp_hover_focus_reset();
         [layer setValue:@NO forKey:@"framebufferOnly"];
         sp_stub_log("hover: reading the strip from the client's new layer");
         return;
@@ -262,7 +287,7 @@ static void sp_hover_attach(CALayer *layer) {
     sp_hover_metal_layer = layer;
     sp_hover_testing = getenv("SP_HOVER_TEST") != NULL;
     sph_reset(&sp_hover_asm);
-    sph_reset(&sp_hover_focus_asm);
+    sp_hover_focus_reset();
     [layer setValue:@NO forKey:@"framebufferOnly"];
     // The device's command buffer class: one made here is the same kind as the client's.
     id<MTLDevice> dev = [layer valueForKey:@"device"] ?: MTLCreateSystemDefaultDevice();

@@ -8,6 +8,10 @@
 -- UI's SetFocus calls on edit boxes: choosing Say again with chat already open focuses the same box, and
 -- the new count is what tells the shim to bring back a keyboard closed with Done.
 --
+-- Last, every message ends with a count of presses of SPTouchBars' buttons (SPKeyboard_Press, below): a
+-- change is the shim's sign to tap the Taptic Engine, as it does for its own on-screen keys. Only a count,
+-- never what was pressed.
+--
 -- Only in game: addons don't run on the login and character screens, where the edit menu's Keyboard
 -- brings the keyboard up instead (shims/appkit/spkeyboard.m). Nothing about the box's text goes out:
 -- only where the box is, which doesn't change as it's typed in.
@@ -60,27 +64,34 @@ if type(editBoxMethods) == "table" and editBoxMethods.SetFocus then
     hooksecurefunc(editBoxMethods, "SetFocus", function() focusCalls = (focusCalls + 1) % 256 end)
 end
 
+-- SPTouchBars calls this as one of its buttons goes down. A global, so the two addons need no other tie:
+-- SPTouchBars checks that it exists (on the headset SPKeyboard isn't installed, and nothing taps).
+local presses = 0
+function SPKeyboard_Press()
+    presses = (presses + 1) % 256
+end
+
 local function quantize(v)
     return floor(max(0, min(1, v)) * 4095 + 0.5)
 end
 
--- The message: no rects, or the focused box's, in screen fractions (origin bottom left). A forbidden or
+-- The message: no rects, or the focused box's, in screen fractions (origin bottom left), then the press count. A forbidden or
 -- hidden box (a secure frame's) can't be measured, so it's reported as none.
 local function scan()
     local f = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
-    if not f or (f.IsForbidden and f:IsForbidden()) or not f:IsVisible() then return string.char(0, 0) end
+    if not f or (f.IsForbidden and f:IsForbidden()) or not f:IsVisible() then return string.char(0, 0, presses) end
     local l, b, w, h = f:GetRect()
-    if not l then return string.char(0, 0) end
+    if not l then return string.char(0, 0, presses) end
     local sw = UIParent:GetWidth() * UIParent:GetEffectiveScale()
     local sh = UIParent:GetHeight() * UIParent:GetEffectiveScale()
     local s = f:GetEffectiveScale()
     l, b = max(l * s, 0), max(b * s, 0)
     local r, t = min(l + w * s, sw), min(b + h * s, sh)
-    if r <= l or t <= b then return string.char(0, 0) end
+    if r <= l or t <= b then return string.char(0, 0, presses) end
     local x, y = quantize(l / sw), quantize(b / sh)
     local qw, qh = quantize((r - l) / sw), quantize((t - b) / sh)
     return string.char(0, 1, floor(x / 16), x % 16 * 16 + floor(y / 256), y % 256,
-                       floor(qw / 16), qw % 16 * 16 + floor(qh / 256), qh % 256, focusCalls)
+                       floor(qw / 16), qw % 16 * 16 + floor(qh / 256), qh % 256, focusCalls, presses)
 end
 
 -- ---- sending (as SPHover.lua's)
