@@ -244,6 +244,11 @@ final class AddonDownloadTests: XCTestCase {
         let catalog = sp_addon_catalog("forever")
         XCTAssertTrue(catalog.contains("Bagnon") && catalog.contains("Questie"))
         XCTAssertFalse(sp_addon_catalog("retail").contains("Questie"), "Questie ships no Retail TOC")
+        XCTAssertTrue(catalog.contains("QuestieDB"), "Questie stops without its database addon")
+        XCTAssertEqual(sp_addon_catalog("classic_era").firstIndex(of: "QuestieDB"),
+                       sp_addon_catalog("classic_era").firstIndex(of: "Questie").map { $0 + 1 }, "listed right after Questie")
+        XCTAssertFalse(sp_addon_catalog("retail").contains("QuestieDB"))
+        XCTAssertEqual(sp_addon_catalog_source("QuestieDB"), "GitHub")
         let status = NSMutableDictionary()
         let lines = sp_default_addons_place(root.appending(path: "cache").path, root.appending(path: "game").path, "forever",
                                             Set(catalog), [], { _, _, _ in XCTFail("nothing downloads"); return nil }, status)
