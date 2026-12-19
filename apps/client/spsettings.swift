@@ -963,7 +963,7 @@ struct SettingsView: View {
                 Text("Ctrl, Shift, Alt, Tab, and Space: hold to press the key, as on a keyboard, while using a finger, Apple Pencil, R, or another button. Tab does whatever Tab is bound to.")
                 Text("ESC presses Esc: it closes windows and clears your target first, then opens the game menu. Layout opens the touch-bar layout editor (/sptouch, Forever only).")
                 Text("Chat opens the on-screen keyboard: Chat sends a message or /command, Type types into the game text box you tapped first, Paste pastes the clipboard into it, and Clear empties that box. The row underneath points the line at a channel (/p, /g, and more), runs common commands like /sit at once, and adds phrases like gg to the line.")
-                Text("Scroll Wheel: drag a finger up on it to scroll up, down to scroll down, like a mouse wheel. Scrolls go where you last tapped: the camera zooms when that was the world, and OpenMap's map zooms when it was the map. Camera zoom is also a slider under the minimap, from the touch-bar layout editor (Forever).")
+                Text("Scroll Wheel: drag a finger up on it to scroll up, down to scroll down, like a mouse wheel. Scrolls go where you last tapped: the camera zooms when that was the world, and a map addon's map zooms when it was the map. Camera zoom is also a slider under the minimap, from the touch-bar layout editor (Forever).")
             }
         }
     }

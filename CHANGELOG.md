@@ -8,6 +8,9 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Added
 
+- RXP Cozy Sleeping Bag, a RestedXP guide for Forever's Cozy Sleeping Bag quest chain (Horde and
+  Alliance), in each Forever install's Added addons. It needs RestedXP Guides, also in Added. Open
+  it from RestedXP's guide list: RestedXP Cozy Sleeping Bag > Cozy Sleeping Bag.
 - Settings > About shows which build you're on (Build, for example companion-1.12.3-pre.31), so you
   can tell prereleases of the same version apart.
 - A light vibration as you press the keyboard buttons (Ctrl, Shift, Alt, Tab, Space, ESC, Layout,
@@ -190,6 +193,12 @@ All notable changes to Slashplayed are documented here. The format is based on
 - Selecting the 1920-pixel resolution no longer shrinks the screen reported to WoW and prevents
   switching up to the 2560-pixel resolution.
 - Building from source works when the Rust toolchain path contains spaces.
+
+### Removed
+
+- OpenMap is no longer one of the default addons; MapWise takes its place. What Slashplayed
+  installed of OpenMap is removed at each game's next start, unless you added it back yourself in
+  Added.
 
 ## [1.12.3] - 2026-12-06
 

@@ -18,8 +18,8 @@ NSArray<NSString *> *sp_addon_catalog(NSString *flavor);
 // Where an addon comes from, for Settings: "CurseForge", "GitHub", or the link's host; by URL, or by catalog label.
 NSString *sp_addon_source(NSString *url);
 NSString *sp_addon_catalog_source(NSString *label);
-// Once per game (sp_addon_links_seeded_<flavor>): the pinned addons that live in the Added list rather than Default
-// (HealBot, RestedXP Guides, ...), put there already pinned, off if they'd been switched off as Defaults and
+// Once per game and addon (sp_addon_links_seeded_labels_<flavor>): the pinned addons that live in the Added list
+// rather than Default (HealBot, RestedXP Guides, ...), put there already pinned, off if they'd been switched off as Defaults and
 // left out if deleted. Settings and the launcher both call it, whichever comes first.
 void sp_addon_links_seed(NSUserDefaults *defaults, NSString *flavor);
 
