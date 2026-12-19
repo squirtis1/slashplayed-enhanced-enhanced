@@ -294,6 +294,9 @@ final class AddonDownloadTests: XCTestCase {
 
     func testRetiredDefaultIsRemovedOnce() throws {
         XCTAssertFalse(sp_addon_catalog("forever").contains("OpenMap") || sp_addon_catalog("retail").contains("OpenMap"))
+        XCTAssertTrue(sp_addon_catalog("forever").contains("MapWise"), "MapWise took OpenMap's place")
+        XCTAssertFalse(sp_addon_catalog("retail").contains("MapWise") || sp_addon_catalog("classic_era").contains("MapWise"))
+        XCTAssertEqual(sp_addon_catalog_source("MapWise"), "CurseForge")
         let fm = FileManager.default
         let cache = root.appending(path: "cache"), game = root.appending(path: "game")
         let zip = cache.appending(path: "OpenMap-v0.8.17-forever.zip")

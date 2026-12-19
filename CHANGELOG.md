@@ -8,6 +8,8 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Added
 
+- MapWise, a world map with terrain, quest, and dungeon layers, downloads for Forever in place of
+  OpenMap (a 63 MB download, once). Switch it off in Settings > Games > Forever > Default Addons.
 - RXP Cozy Sleeping Bag, a RestedXP guide for Forever's Cozy Sleeping Bag quest chain (Horde and
   Alliance), in each Forever install's Added addons. It needs RestedXP Guides, also in Added. Open
   it from RestedXP's guide list: RestedXP Cozy Sleeping Bag > Cozy Sleeping Bag.
@@ -59,8 +61,7 @@ All notable changes to Slashplayed are documented here. The format is based on
   Tracker hides the quest objectives list; /hqt, also a chat shortcut, toggles it. Forever also
   gets SpellActivationOverlay (proc alerts), ShieldBoard (/sboard), Arcane Blast Bar (/abb), and
   Right Click Mage Scrolls. Questie (quest markers on the map and minimap) downloads for Classic
-  Era, TBC Anniversary, MoP Classic, and Forever. OpenMap (a seamless, zoomable world map; /openmap)
-  downloads for Forever and Retail: tap a place to zoom in, right-click (hold R, tap) to zoom out.
+  Era, TBC Anniversary, MoP Classic, and Forever.
 - Reset positions in the layout editor asks for a second tap ("Tap again to reset all positions")
   before it moves anything, so a stray tap can't undo a layout. It cancels itself after a few seconds.
 - Keyboard buttons can shrink to half their default size: the Button Size slider now goes down
@@ -176,9 +177,9 @@ All notable changes to Slashplayed are documented here. The format is based on
   is overwritten with this one (an 86 MB download, once).
 - The joystick's ↔ move handle grows and shrinks with the joystick and sits on its ring, instead of
   drifting off to the corner of a large joystick.
-- OpenMap and Questie install. OpenMap's download (226 MB, 589 MB unpacked) was over the
-  installer's limit, so it was fetched again and dropped on every launch; Questie was refused for a
-  folder whose only TOCs are flavor-named. Large addons now unpack a file at a time, and a launch
+- Large addons and Questie install. A download over the installer's limit (226 MB, 589 MB
+  unpacked) was fetched again and dropped on every launch; Questie was refused for a folder whose
+  only TOCs are flavor-named. Large addons now unpack a file at a time, and a launch
   with every addon file in place skips them, so starting the game doesn't slow down.
 - SPTouchBars enables nearby NPC and corpse interaction for touch/mouse input while Interact is
   available, instead of relying on a gamepad-only default that required manually selecting a target.

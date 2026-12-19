@@ -339,6 +339,15 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
           @"url": @"https://github.com/Questie/QuestieDB/releases/download/v1.1.13/QuestieDB-1.1.13-all.zip",
           @"sha256": @"8a32bbbe71ea76900c83d5b0c01558642d23ab6140b025f4d8b73bc14b0019d6",
           @"names": @[@"QuestieDB"], @"flavors": @[@"classic_era", @"anniversary", @"classic", @"forever"]},
+        // CurseForge file 10232679 (MapWise 3.0.15, project 1727454, by MaeX78 per its TOC): a world map with
+        // terrain, quest, and dungeon layers, for Forever only (its one TOC, 16001). It replaced OpenMap as the
+        // default map (sp_retired_addons). It reads QuestieDB when present (X-MapWise-QuestieDB-Min-Version
+        // 1.0.10; the pin above is 1.1.13). All Rights Reserved, so each device fetches the author's file from
+        // CurseForge, as with Layer-Swap. 63 MB, 204 MB unpacked in 1,196 files, the largest just over 16 MB.
+        @{@"label": @"MapWise", @"file": @"MapWise-3.0.15.zip",
+          @"url": @"https://edge.forgecdn.net/files/10232/679/MapWise-3.0.15.zip",
+          @"sha256": @"e566924b5e20d858cbb66563b6f25c10eddc3706dd4cacde651cec7d04c4411c",
+          @"names": @[@"MapWise"], @"flavors": @[@"forever"]},
     ];
 }
 
