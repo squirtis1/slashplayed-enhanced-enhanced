@@ -179,7 +179,8 @@ the next launch. Saved settings and WoW's AddOns enable/disable choices are pres
 **Settings > Games > a game > Default Addons** has two sections that work the same way: **Default**, the addons
 that download this way, and **Added**, the ones you add. Each row shows where the addon comes from and its
 status. Switch one off, or swipe left to delete it, and its folder is removed at the next start (its saved
-settings stay); **Restore Deleted** brings deleted defaults back. HealBot, RestedXP Guides, BetterSwingTimer,
+settings stay); **Restore Deleted** brings deleted defaults back. Questie needs **QuestieDB**, its quest database, which
+is listed right after it: keep both on. HealBot, RestedXP Guides, BetterSwingTimer,
 SpellActivationOverlay, ShieldBoard, Arcane Blast Bar, and Right Click Mage Scrolls start in **Added**. **Added** installs other addons from
 CurseForge: tap **Download** on the addon, then the download button (a down
 arrow, toward the bottom right). When Safari asks whether to download the `.zip`, close that popup, press
@@ -271,6 +272,8 @@ A paid **Apple Developer Program** membership signs for a year, with none of tho
   the game install, and update checks. Changing the team or bundle ID
   prefix makes a new app on each device, with no game files: they're fetched or copied again.
 - **The device** (the gear on Slashplayed's start screen): Controls, Display, Games, Account, and About.
+  About shows the version and, in a prerelease, its Build (`companion-<version>-pre.<number>`), so you
+  know which one is installed.
   iPad uses a category sidebar; narrow windows use normal back navigation. Control instructions stay
   visible below their settings. Each game's build and where it came from, its region, its WoW account,
   its Addons and Default Addons, Open in Files, and Reset Game Settings are under Games; the saved sign-in

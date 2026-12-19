@@ -74,6 +74,8 @@ jobs:
       # The device builds bundle-resources.sh stages (shims, launcher, JIT helper, icon), assembled into the
       # kit. This runner has no game install, so there's nothing Blizzard's for them to have come from.
       - name: Build the device kit
+        env:
+          SP_BUILD_TAG: ${{ steps.meta.outputs.tag }}   # Settings > About's Build, so a player knows which prerelease
         run: |
           set -euo pipefail
           sh apps/companion/bundle-resources.sh --build "$RUNNER_TEMP/stage"

@@ -23,6 +23,11 @@ die() { echo "device-kit: $*" >&2; exit 1; }
 RES=$(cd "$1" && pwd) || die "no folder $1"
 OUT=$2
 command -v security >/dev/null || die "needs macOS (security, for the root CAs)"
+# SP_BUILD_TAG, when set (the prerelease workflow sets its tag, companion-<version>-pre.<run>), goes into the
+# app's Info.plist as SPBuildTag, which Settings > About shows as Build: the version alone is the same for
+# every prerelease of it, so without this a player can't tell which one is installed.
+BUILD_TAG=${SP_BUILD_TAG:-}
+[[ -z "$BUILD_TAG" || "$BUILD_TAG" =~ ^[A-Za-z0-9._-]+$ ]] || die "SP_BUILD_TAG '$BUILD_TAG' isn't letters, digits, '.', '_', and '-'"
 
 WORK=$(mktemp -d -t sp-kit)
 trap 'rm -rf "$WORK"' EXIT
@@ -63,6 +68,9 @@ for p in xros ios; do
     [ -f "$SRC/icon/Assets.car" ] || die "no $p/icon/Assets.car in $RES"
     cp "$SRC"/icon/* "$APP/"
     sp_plist "$ROOT/apps/client/Info.plist" "$APP/Info.plist" @BUNDLE_ID@
+    if [ -n "$BUILD_TAG" ]; then
+      plutil -insert SPBuildTag -string "$BUILD_TAG" "$APP/Info.plist" || die "couldn't add SPBuildTag to $p's Info.plist"
+    fi
     cp "$ROOT/apps/client/flavors.plist" "$APP/"
     for a in SPMovie SPHover SPKeyboard SPTouchBars; do
       mkdir -p "$APP/addons/$a"

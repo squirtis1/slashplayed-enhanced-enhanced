@@ -3,13 +3,14 @@
 #include <zlib.h>
 
 
-// Ceilings, sized with headroom over the largest pinned package (OpenMap's Forever build: a 226 MB ZIP,
-// 589 MB unpacked, 3,751 files, its largest 5.6 MB). The whole archive must match its pinned digest
-// before any of this is read, so they bound work, not trust. Memory stays near one file's size: the ZIP
-// is read mapped, and each entry is inflated, checked, and dropped on its own (the old installer held
-// every unpacked file at once, which a 589 MB package can't afford on a phone).
+// Ceilings, sized with headroom over the largest pinned packages (OpenMap's Forever build: a 226 MB ZIP,
+// 589 MB unpacked, 3,751 files; QuestieDB's: an 86 MB ZIP whose largest file, the MoP Classic TOC that
+// carries its baked database, is 57 MB). The whole archive must match its pinned digest before any of this
+// is read, so they bound work, not trust. Memory stays near one file's size: the ZIP is read mapped, and
+// each entry is inflated, checked, and dropped on its own (the old installer held every unpacked file at
+// once, which a 589 MB package can't afford on a phone).
 static const NSUInteger sp_zip_max = 512 * 1024 * 1024, sp_unpacked_max = 1024 * 1024 * 1024,
-                        sp_file_max = 16 * 1024 * 1024, sp_entries_max = 16384, sp_folders_max = 64;
+                        sp_file_max = 96 * 1024 * 1024, sp_entries_max = 16384, sp_folders_max = 64;
 
 static NSString *sha256_hex(NSData *data) {
     CC_SHA256_CTX ctx;
@@ -320,6 +321,17 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
           @"url": @"https://edge.forgecdn.net/files/10189/522/Questie-v12.19.1.zip",
           @"sha256": @"3285e91c5d96f8b12f36fb4bce59e7fc3019deaf21fecc66b5c4082c1cdf1ba5",
           @"names": @[@"Questie", @"QuestieTrace"], @"flavors": @[@"classic_era", @"anniversary", @"classic", @"forever"]},
+        // QuestieDB v1.1.13 (GPLv3), the release Questie v12.19.1 was bundled with (Questie's tag
+        // bundle/v12.19.1+v1.1.13): since Questie 12 its database is this separate addon, which CurseForge's
+        // Questie ZIP leaves out (the CurseForge app adds it as a dependency), and without it Questie stops
+        // with "QuestieDB not installed". Both answer database contract 6 (Questie's X-QuestieDB-Contract, this
+        // TOC's X-Contract-Version), so keep the two pins in step. The -all ZIP holds one QuestieDB folder with
+        // a TOC per game, Forever's included; none for Retail. From GitHub, since the CurseForge file isn't
+        // pinned here yet.
+        @{@"label": @"QuestieDB", @"file": @"QuestieDB-1.1.13-all.zip",
+          @"url": @"https://github.com/Questie/QuestieDB/releases/download/v1.1.13/QuestieDB-1.1.13-all.zip",
+          @"sha256": @"8a32bbbe71ea76900c83d5b0c01558642d23ab6140b025f4d8b73bc14b0019d6",
+          @"names": @[@"QuestieDB"], @"flavors": @[@"classic_era", @"anniversary", @"classic", @"forever"]},
         // CurseForge files 10052842 and 10052848 (OpenMap v0.8.17, by jigrobbulus, MIT): a seamless,
         // zoomable world map; /openmap. The author ships one zip per game, so Forever and Retail each
         // get their own (TOCs 16001 and 120105), under the same folder name.
