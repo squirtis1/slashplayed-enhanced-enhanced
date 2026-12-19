@@ -1,5 +1,5 @@
 // The on-screen scroll wheel: a key square that sends mouse-wheel notches instead of a key. Dragging a
-// finger up on it scrolls up (the camera zooms in; OpenMap's map zooms in), down scrolls down, one
+// finger up on it scrolls up (the camera zooms in; a map addon's map zooms in), down scrolls down, one
 // notch per sp_wheel_notch points, so it reads as a mouse wheel's clicks rather than a trackpad's
 // pixels. Notches go where the pointer is, as a real wheel's do: the camera when the last tap was on
 // the world, the map when it was on the map, so whatever the game binds to the wheel (camera zoom by

@@ -276,7 +276,7 @@ final class AddonDownloadTests: XCTestCase {
         let links = try XCTUnwrap(defaults.array(forKey: "sp_addon_links_forever") as? [[String: Any]])
         let labels = links.compactMap { $0["label"] as? String }
         XCTAssertEqual(Set(labels), ["HealBot", "RestedXP Guides", "BetterSwingTimer", "SpellActivationOverlay",
-                                     "Arcane Blast Bar", "Right Click Mage Scrolls"])
+                                     "Arcane Blast Bar", "Right Click Mage Scrolls", "RXP Cozy Sleeping Bag"])
         let healbot = try XCTUnwrap(links.first { $0["label"] as? String == "HealBot" })
         XCTAssertEqual(healbot["enabled"] as? Bool, false)
         XCTAssertEqual((healbot["sha256"] as? String)?.count, 64, "seeded already pinned")
@@ -290,5 +290,55 @@ final class AddonDownloadTests: XCTestCase {
         sp_addon_links_seed(defaults, "retail")
         let retail = (defaults.array(forKey: "sp_addon_links_retail") as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
         XCTAssertEqual(Set(retail), ["HealBot", "RestedXP Guides"])
+    }
+
+    func testRetiredDefaultIsRemovedOnce() throws {
+        XCTAssertFalse(sp_addon_catalog("forever").contains("OpenMap") || sp_addon_catalog("retail").contains("OpenMap"))
+        XCTAssertTrue(sp_addon_catalog("forever").contains("MapWise"), "MapWise took OpenMap's place")
+        XCTAssertFalse(sp_addon_catalog("retail").contains("MapWise") || sp_addon_catalog("classic_era").contains("MapWise"))
+        XCTAssertEqual(sp_addon_catalog_source("MapWise"), "CurseForge")
+        let fm = FileManager.default
+        let cache = root.appending(path: "cache"), game = root.appending(path: "game")
+        let zip = cache.appending(path: "OpenMap-v0.8.17-forever.zip")
+        let folder = game.appending(path: "Interface/AddOns/OpenMap")
+        func plant() throws {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("map".utf8).write(to: folder.appending(path: "OpenMap.toc"))
+            try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+            try Data("zip".utf8).write(to: zip)
+            try Data("record".utf8).write(to: cache.appending(path: "OpenMap-v0.8.17-forever.zip.game.installed"))
+        }
+        let everything = Set(sp_addon_catalog("forever"))  // all off, so nothing downloads
+        let none: SPFetch = { _, _, _ in XCTFail("nothing downloads"); return nil }
+        // A link installing OpenMap keeps it, cache and all.
+        try plant()
+        _ = sp_default_addons_place(cache.path, game.path, "forever", everything, ["OpenMap"], none, NSMutableDictionary())
+        XCTAssertTrue(fm.fileExists(atPath: folder.path) && fm.fileExists(atPath: zip.path))
+        // Otherwise what its package installed goes, with its record and cache.
+        let lines = sp_default_addons_place(cache.path, game.path, "forever", everything, [], none, NSMutableDictionary())
+        XCTAssertTrue(lines.contains("OpenMap is no longer a default"), lines)
+        XCTAssertFalse(fm.fileExists(atPath: folder.path) || fm.fileExists(atPath: zip.path))
+        // A folder put there by hand, with no record, stays.
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = sp_default_addons_place(cache.path, game.path, "forever", everything, [], none, NSMutableDictionary())
+        XCTAssertTrue(fm.fileExists(atPath: folder.path))
+    }
+
+    func testAddonAddedLaterReachesAGameSeededBefore() throws {
+        let suite = "sp-addon-seed-later-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // As the first seeding left a game: the flag, and of its seven, HealBot kept and ShieldBoard deleted.
+        defaults.set(true, forKey: "sp_addon_links_seeded_forever")
+        let healbot: [String: Any] = ["label": "HealBot", "url": "https://example.invalid/h.zip", "enabled": true]
+        defaults.set([healbot], forKey: "sp_addon_links_forever")
+        sp_addon_links_seed(defaults, "forever")
+        var labels = (defaults.array(forKey: "sp_addon_links_forever") as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
+        XCTAssertEqual(labels, ["HealBot", "RXP Cozy Sleeping Bag"], "only the new one, the deleted ones stay gone")
+        // Deleted, it stays gone too.
+        defaults.set([healbot], forKey: "sp_addon_links_forever")
+        sp_addon_links_seed(defaults, "forever")
+        labels = (defaults.array(forKey: "sp_addon_links_forever") as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
+        XCTAssertEqual(labels, ["HealBot"])
     }
 }

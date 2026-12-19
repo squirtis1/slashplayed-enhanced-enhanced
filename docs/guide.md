@@ -86,8 +86,8 @@ of its key when the move unlocks. Another finger touching the screen during the 
 before it completes, cancels it, so holding **R** or **Shift** while you play never moves them.
 
 **Scroll Wheel** is a tall pill you drag a finger up or down on to scroll like a mouse wheel: up zooms
-the camera in, down zooms it out. Scrolls go where you last tapped, so after tapping OpenMap's map it
-zooms the map instead.
+the camera in, down zooms it out. Scrolls go where you last tapped, so after tapping a map addon's map
+that zooms, it zooms the map instead.
 
 On an iPhone, **R** and every keyboard button give a light vibration as you press them, and the Scroll
 Wheel ticks per notch; so do Forever's touch-bar buttons. The joystick doesn't. Turn off the iPhone's
@@ -181,7 +181,8 @@ that download this way, and **Added**, the ones you add. Each row shows where th
 status. Switch one off, or swipe left to delete it, and its folder is removed at the next start (its saved
 settings stay); **Restore Deleted** brings deleted defaults back. Questie needs **QuestieDB**, its quest database, which
 is listed right after it: keep both on. HealBot, RestedXP Guides, BetterSwingTimer,
-SpellActivationOverlay, ShieldBoard, Arcane Blast Bar, and Right Click Mage Scrolls start in **Added**. **Added** installs other addons from
+SpellActivationOverlay, ShieldBoard, Arcane Blast Bar, Right Click Mage Scrolls, and, for Forever, RXP Cozy Sleeping Bag (a
+RestedXP guide for the Cozy Sleeping Bag quest chain) start in **Added**. **Added** installs other addons from
 CurseForge: tap **Download** on the addon, then the download button (a down
 arrow, toward the bottom right). When Safari asks whether to download the `.zip`, close that popup, press
 and hold **Try Again**, and copy its link. Paste it, and tap **Add Link**. A

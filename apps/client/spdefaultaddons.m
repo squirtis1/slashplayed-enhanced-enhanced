@@ -3,8 +3,8 @@
 #include <zlib.h>
 
 
-// Ceilings, sized with headroom over the largest pinned packages (OpenMap's Forever build: a 226 MB ZIP,
-// 589 MB unpacked, 3,751 files; QuestieDB's: an 86 MB ZIP whose largest file, the MoP Classic TOC that
+// Ceilings, sized with headroom over the largest pinned packages (OpenMap's Forever build, a Default until MapWise:
+// a 226 MB ZIP, 589 MB unpacked, 3,751 files; QuestieDB's: an 86 MB ZIP whose largest file, the MoP Classic TOC that
 // carries its baked database, is 57 MB). The whole archive must match its pinned digest before any of this
 // is read, so they bound work, not trust. Memory stays near one file's size: the ZIP is read mapped, and
 // each entry is inflated, checked, and dropped on its own (the old installer held every unpacked file at
@@ -145,7 +145,7 @@ static NSData *inflate_entry(NSData *zip, SPDefaultZipEntry *e) {
 }
 
 // What a finished install left: the package's digest and size, then each file's size and path. A launch
-// whose cache and files still match it touches nothing else, so OpenMap's 589 MB aren't reread and
+// whose cache and files still match it touches nothing else, so a large package's hundreds of MB aren't reread and
 // inflated every start; a missing or resized file, or a changed cache, falls back to the full check.
 static NSString *install_record(NSString *sha, NSUInteger zipSize, NSArray<SPDefaultZipEntry *> *entries) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"%@\n%lu\n", sha, (unsigned long)zipSize];
@@ -264,6 +264,13 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
           @"url": @"https://github.com/RestedXP/RXPGuides/releases/download/v4.11.42/RXPGuides-v4.11.42.zip",
           @"sha256": @"13a80aba7edcbaa7252477f4f9fc07f52bee8649b996bb8cf115cefb82c3376d",
           @"names": @[@"RXPGuides"], @"flavors": five},
+        // gnummers/RXPGuides-SleepingBag v1.0.0's release ZIP: a RestedXP guide for Forever's Cozy Sleeping Bag
+        // quest chain (Horde and Alliance). Needs RestedXP Guides (its TOC's Dependencies), seeded above.
+        // The repository names no license; it's the author's own release, fetched from GitHub by each device.
+        @{@"added": @YES, @"label": @"RXP Cozy Sleeping Bag", @"file": @"RXPGuides_SleepingBag-1.0.0.zip",
+          @"url": @"https://github.com/gnummers/RXPGuides-SleepingBag/releases/download/v1.0.0/RXPGuides_SleepingBag-1.0.0.zip",
+          @"sha256": @"b427405acf17afbdf2701641e800340af5298a35e1c23a50b9bda22846e6988a",
+          @"names": @[@"RXPGuides_SleepingBag"], @"flavors": @[@"forever"]},
         // CurseForge file 10080907 (OneForAll - Forever 6.10.0, by Smoergi): Forever only.
         @{@"label": @"OneForAll", @"file": @"OneForAll-6.10.0.zip",
           @"url": @"https://edge.forgecdn.net/files/10080/907/OneForAll-6.10.0.zip",
@@ -332,17 +339,26 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
           @"url": @"https://github.com/Questie/QuestieDB/releases/download/v1.1.13/QuestieDB-1.1.13-all.zip",
           @"sha256": @"8a32bbbe71ea76900c83d5b0c01558642d23ab6140b025f4d8b73bc14b0019d6",
           @"names": @[@"QuestieDB"], @"flavors": @[@"classic_era", @"anniversary", @"classic", @"forever"]},
-        // CurseForge files 10052842 and 10052848 (OpenMap v0.8.17, by jigrobbulus, MIT): a seamless,
-        // zoomable world map; /openmap. The author ships one zip per game, so Forever and Retail each
-        // get their own (TOCs 16001 and 120105), under the same folder name.
-        @{@"label": @"OpenMap", @"file": @"OpenMap-v0.8.17-forever.zip",
-          @"url": @"https://edge.forgecdn.net/files/10052/842/OpenMap-v0.8.17-forever.zip",
-          @"sha256": @"475a4fd1e8409d91e769068452ed0053d74726df003b23534c064250e5afafee",
-          @"names": @[@"OpenMap"], @"flavors": @[@"forever"]},
-        @{@"label": @"OpenMap", @"file": @"OpenMap-v0.8.17-retail.zip",
-          @"url": @"https://edge.forgecdn.net/files/10052/848/OpenMap-v0.8.17-retail.zip",
-          @"sha256": @"489df8a177be1e60180c3d42f8268a778550bd1379f36cd88d04a003a8269243",
-          @"names": @[@"OpenMap"], @"flavors": @[@"retail"]},
+        // CurseForge file 10232679 (MapWise 3.0.15, project 1727454, by MaeX78 per its TOC): a world map with
+        // terrain, quest, and dungeon layers, for Forever only (its one TOC, 16001). It replaced OpenMap as the
+        // default map (sp_retired_addons). It reads QuestieDB when present (X-MapWise-QuestieDB-Min-Version
+        // 1.0.10; the pin above is 1.1.13). All Rights Reserved, so each device fetches the author's file from
+        // CurseForge, as with Layer-Swap. 63 MB, 204 MB unpacked in 1,196 files, the largest just over 16 MB.
+        @{@"label": @"MapWise", @"file": @"MapWise-3.0.15.zip",
+          @"url": @"https://edge.forgecdn.net/files/10232/679/MapWise-3.0.15.zip",
+          @"sha256": @"e566924b5e20d858cbb66563b6f25c10eddc3706dd4cacde651cec7d04c4411c",
+          @"names": @[@"MapWise"], @"flavors": @[@"forever"]},
+    ];
+}
+
+// Packages that were Defaults once and aren't now: what each installed into a game (its record says so) is
+// removed at that game's next start, and its cache is deleted, so a dropped addon doesn't linger beside the one
+// that replaced it. OpenMap's two (226 MB for Forever) gave way to MapWise. A folder put there some other way,
+// with no record, stays, and so does one an added link installs (`taken`).
+static NSArray<NSDictionary *> *sp_retired_addons(void) {
+    return @[
+        @{@"label": @"OpenMap", @"file": @"OpenMap-v0.8.17-forever.zip", @"names": @[@"OpenMap"]},
+        @{@"label": @"OpenMap", @"file": @"OpenMap-v0.8.17-retail.zip", @"names": @[@"OpenMap"]},
     ];
 }
 
@@ -382,8 +398,19 @@ NSString *sp_addon_catalog_source(NSString *label) {
 }
 
 void sp_addon_links_seed(NSUserDefaults *defaults, NSString *flavor) {
+    // Each pinned Added addon is offered once, by label (sp_addon_links_seeded_labels_<flavor>), so one added to
+    // the catalog later still reaches a game seeded before it, and one the person deleted never comes back. A
+    // game seeded by the first version, which kept only a flag, had the first seven offered then.
     NSString *seededKey = [@"sp_addon_links_seeded_" stringByAppendingString:flavor];
-    if ([defaults boolForKey:seededKey]) return;
+    NSString *labelsKey = [@"sp_addon_links_seeded_labels_" stringByAppendingString:flavor];
+    NSMutableSet<NSString *> *offered = [NSMutableSet setWithArray:[defaults stringArrayForKey:labelsKey] ?: @[]];
+    if (![defaults objectForKey:labelsKey] && [defaults boolForKey:seededKey])
+        [offered addObjectsFromArray:@[@"HealBot", @"RestedXP Guides", @"BetterSwingTimer", @"SpellActivationOverlay",
+                                       @"ShieldBoard", @"Arcane Blast Bar", @"Right Click Mage Scrolls"]];
+    NSMutableArray *fresh = [NSMutableArray array];
+    for (NSDictionary *a in sp_default_addons())
+        if ([a[@"added"] boolValue] && [a[@"flavors"] containsObject:flavor] && ![offered containsObject:a[@"label"]]) [fresh addObject:a];
+    if (!fresh.count && [defaults objectForKey:labelsKey]) return;
     NSString *linksKey = [@"sp_addon_links_" stringByAppendingString:flavor];
     NSMutableArray *links = [NSMutableArray arrayWithArray:[defaults arrayForKey:linksKey] ?: @[]];
     NSMutableSet<NSString *> *urls = [NSMutableSet set];
@@ -391,15 +418,16 @@ void sp_addon_links_seed(NSUserDefaults *defaults, NSString *flavor) {
     // What the person chose about these while they were Defaults carries over: off stays off, deleted stays gone.
     NSArray *off = [defaults arrayForKey:[@"sp_addons_off_" stringByAppendingString:flavor]] ?: @[];
     NSArray *deleted = [defaults arrayForKey:[@"sp_addons_deleted_" stringByAppendingString:flavor]] ?: @[];
-    for (NSDictionary *a in sp_default_addons()) {
-        if (![a[@"added"] boolValue] || ![a[@"flavors"] containsObject:flavor] || [urls containsObject:a[@"url"]] ||
-            [deleted containsObject:a[@"label"]]) continue;
+    for (NSDictionary *a in fresh) {
+        [offered addObject:a[@"label"]];
+        if ([urls containsObject:a[@"url"]] || [deleted containsObject:a[@"label"]]) continue;
         // Already pinned, under the file name it had as a Default, so its cache and record carry over and
         // nothing downloads again.
         [links addObject:@{@"label": a[@"label"], @"url": a[@"url"], @"sha256": a[@"sha256"], @"names": a[@"names"],
                             @"file": a[@"file"], @"enabled": @(![off containsObject:a[@"label"]])}];
     }
     [defaults setObject:links forKey:linksKey];
+    [defaults setObject:[offered.allObjects sortedArrayUsingSelector:@selector(compare:)] forKey:labelsKey];
     [defaults setBool:YES forKey:seededKey];
 }
 
@@ -425,6 +453,15 @@ BOOL sp_addon_uninstall(NSString *cache, NSString *game, NSArray<NSString *> *na
 NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *flavor, NSSet<NSString *> *off,
                                   NSSet<NSString *> *taken, SPFetch fetch, NSMutableDictionary<NSString *, NSString *> *status) {
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSDictionary *a in sp_retired_addons()) {
+        // A link that installs the same folders may be the same file under the same cache name: leave both alone.
+        if ([taken intersectsSet:[NSSet setWithArray:a[@"names"]]]) continue;
+        NSString *line = nil, *zip = [cache stringByAppendingPathComponent:a[@"file"]];
+        if ([NSFileManager.defaultManager fileExistsAtPath:record_path(zip, game)] && sp_addon_uninstall(zip, game, a[@"names"], &line))
+            [lines addObject:[NSString stringWithFormat:@"%@ (%@ is no longer a default)", line, a[@"label"]]];
+        // Uninstalling needs only the record, so the cache can go even while another game still has the files.
+        [NSFileManager.defaultManager removeItemAtPath:zip error:nil];
+    }
     for (NSDictionary *a in sp_default_addons()) {
         if (![a[@"flavors"] containsObject:flavor] || [a[@"added"] boolValue]) continue;
         NSString *line = nil, *zip = [cache stringByAppendingPathComponent:a[@"file"]];
@@ -445,7 +482,7 @@ NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *fla
             continue;
         }
         BOOL ok = install_package(a[@"label"], zip, game, [NSURL URLWithString:a[@"url"]], a[@"sha256"], a[@"names"], fetch, &line);
-        // OpenMap's two packages share a label but never a game, so one status each.
+        // A label with a package per game (one zip per flavor) still gets one status each.
         status[a[@"label"]] = ok ? @"Installed" : @"Couldn't install; trying again next start";
         if (line) [lines addObject:line];
     }
