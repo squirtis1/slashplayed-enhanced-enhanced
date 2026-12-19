@@ -8,6 +8,8 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Added
 
+- Settings > About shows which build you're on (Build, for example companion-1.12.3-pre.31), so you
+  can tell prereleases of the same version apart.
 - A light vibration as you press the keyboard buttons (Ctrl, Shift, Alt, Tab, Space, ESC, Layout,
   and Chat), the R button, and Forever's touch-bar buttons (spells, utility, Interact, Target, the
   set switch, and Map), like the Scroll Wheel's tick. The joystick doesn't vibrate. It's on iPhone
@@ -165,12 +167,12 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Fixed
 
-- The joystick's ↔ move handle grows and shrinks with the joystick and sits on its ring, instead of
-  drifting off to the corner of a large joystick.
 - Questie starts again instead of stopping with "QuestieDB not installed". Its quest database is a
   separate addon now, QuestieDB, which downloads beside it for Classic Era, TBC Anniversary, MoP
   Classic, and Forever. Keep both switched on in Default Addons. A QuestieDB you copied in by hand
   is overwritten with this one (an 86 MB download, once).
+- The joystick's ↔ move handle grows and shrinks with the joystick and sits on its ring, instead of
+  drifting off to the corner of a large joystick.
 - OpenMap and Questie install. OpenMap's download (226 MB, 589 MB unpacked) was over the
   installer's limit, so it was fetched again and dropped on every launch; Questie was refused for a
   folder whose only TOCs are flavor-named. Large addons now unpack a file at a time, and a launch

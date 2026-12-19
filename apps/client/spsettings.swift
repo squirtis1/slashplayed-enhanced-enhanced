@@ -182,6 +182,10 @@ struct Snapshot {
     var controlsLocked = false
     var games: [Game] = []
     var version = "Unknown"
+    // The release this app came from (SPBuildTag, which device-kit.sh writes from SP_BUILD_TAG: the
+    // prerelease's tag, companion-<version>-pre.<run>), so a player can tell builds of one version apart.
+    // Nil in builds that don't set it (the Mac companion's, dev builds), and the row is hidden.
+    var build: String?
 }
 
 final class Settings: ObservableObject {
@@ -253,6 +257,7 @@ final class Settings: ObservableObject {
                          account: sp_game_account(flavor))
         }
         s.version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unknown"
+        s.build = Bundle.main.infoDictionary?["SPBuildTag"] as? String
         now = s
     }
 
@@ -1027,6 +1032,7 @@ struct SettingsView: View {
     private var about: some View {
         Section("About") {
             LabeledContent("Version", value: settings.now.version).id("about")
+            if let build = settings.now.build { LabeledContent("Build", value: build) }
             NavigationLink("Acknowledgements", value: Page.acknowledgements)
         }
     }

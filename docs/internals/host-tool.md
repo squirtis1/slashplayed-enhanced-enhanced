@@ -14,7 +14,9 @@ device can't renew its own profiles:
 1. **The device kit** (`src/kit.rs`): the device app, unsigned and, like every build of it, with no game
    in it, one per platform, which `scripts/release/device-kit.sh` assembles at release from what
    `bundle-resources.sh` stages, as `ClientAssembly.assemble` does. Only the bundle ID is left to fill in
-   (`@BUNDLE_ID@` in the two Info.plists), plus the entitlements templates. A release build has the kit's
+   (`@BUNDLE_ID@` in the two Info.plists), plus the entitlements templates. With `SP_BUILD_TAG` set (the
+   prerelease workflow sets its tag), the app's Info.plist also gets `SPBuildTag`, which the device's
+   Settings > About shows as Build: every prerelease of a version has the same version string. A release build has the kit's
    SHA-256 compiled in (`build.rs`, `SP_KIT_SHA256`) and downloads it from its own GitHub Release;
    `--kit` names a local one. The kit comes first, so a bad download doesn't cost a sign-in.
 2. **The device** (`src/device.rs`), over USB through usbmuxd: Apple's driver on Windows (Apple Devices or
