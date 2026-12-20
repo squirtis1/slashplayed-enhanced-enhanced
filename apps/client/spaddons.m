@@ -859,7 +859,7 @@ NSString *sp_addons_install(NSDictionary *entry, NSString *flavor, NSDictionary 
     // the catalog or a starter installed, say): this one takes its place, so it isn't listed twice.
     NSMutableArray *superseded = [NSMutableArray array];
     for (NSMutableDictionary *other in addons)
-        if (other != was && [[NSSet setWithArray:names] isSupersetOfSet:[NSSet setWithArray:other[@"folders"]]]) [superseded addObject:other];
+        if (other != was && [[NSSet setWithArray:other[@"folders"]] isSubsetOfSet:[NSSet setWithArray:names]]) [superseded addObject:other];
     [addons removeObjectsInArray:superseded];
     if (was && ![previous isEqual:now[@"version"]]) {
         now[@"previous"] = previous ?: @"";
