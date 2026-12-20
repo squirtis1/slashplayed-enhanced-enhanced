@@ -993,8 +993,13 @@ static double sp_chord_window(void) {
     return [super hitTest:point withEvent:event];
 }
 
+// NSUserDefaultsDidChangeNotification comes on whichever thread changed the defaults, often a worker
+// thread. A setNeedsLayout there opened an implicit Core Animation transaction on that thread, which
+// committed when the thread finished and ran this view's layout off the main thread: iOS logged
+// "modifying the autolayout engine from a background thread" and the app died right after.
 - (void)sp_thumb_preferences:(NSNotification *)notification {
-    [self setNeedsLayout];
+    if (NSThread.isMainThread) [self setNeedsLayout];
+    else dispatch_async(dispatch_get_main_queue(), ^{ [self setNeedsLayout]; });
 }
 
 - (void)sp_game_frame:(NSNotification *)notification {
