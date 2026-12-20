@@ -171,6 +171,8 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Fixed
 
+- On an iPhone, putting a finger down to look around or tap after running on the joystick no longer
+  spins the camera around (often to face the ground). The tap now lands where your finger is.
 - Questie starts again instead of stopping with "QuestieDB not installed". Its quest database is a
   separate addon now, QuestieDB, which downloads beside it for Classic Era, TBC Anniversary, MoP
   Classic, and Forever. Keep both switched on in Default Addons. A QuestieDB you copied in by hand
