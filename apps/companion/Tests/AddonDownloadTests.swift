@@ -276,7 +276,8 @@ final class AddonDownloadTests: XCTestCase {
         let links = try XCTUnwrap(defaults.array(forKey: "sp_addon_links_forever") as? [[String: Any]])
         let labels = links.compactMap { $0["label"] as? String }
         XCTAssertEqual(Set(labels), ["HealBot", "RestedXP Guides", "BetterSwingTimer", "SpellActivationOverlay",
-                                     "Arcane Blast Bar", "Right Click Mage Scrolls", "RXP Cozy Sleeping Bag"])
+                                     "Arcane Blast Bar", "Right Click Mage Scrolls", "RXP Cozy Sleeping Bag",
+                                     "Combo Points on Plate"])
         let healbot = try XCTUnwrap(links.first { $0["label"] as? String == "HealBot" })
         XCTAssertEqual(healbot["enabled"] as? Bool, false)
         XCTAssertEqual((healbot["sha256"] as? String)?.count, 64, "seeded already pinned")
@@ -334,11 +335,51 @@ final class AddonDownloadTests: XCTestCase {
         defaults.set([healbot], forKey: "sp_addon_links_forever")
         sp_addon_links_seed(defaults, "forever")
         var labels = (defaults.array(forKey: "sp_addon_links_forever") as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
-        XCTAssertEqual(labels, ["HealBot", "RXP Cozy Sleeping Bag"], "only the new one, the deleted ones stay gone")
+        XCTAssertEqual(labels, ["HealBot", "RXP Cozy Sleeping Bag", "Combo Points on Plate"],
+                       "only the new ones, the deleted ones stay gone")
         // Deleted, it stays gone too.
         defaults.set([healbot], forKey: "sp_addon_links_forever")
         sp_addon_links_seed(defaults, "forever")
         labels = (defaults.array(forKey: "sp_addon_links_forever") as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
         XCTAssertEqual(labels, ["HealBot"])
+    }
+
+    func testLinkOnAnEarlierPinMovesToTheCurrentOne() throws {
+        let suite = "sp-addon-seed-moved-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // Seeded at HealBot 26.12.01 and switched off; every label already offered, so nothing new is added.
+        let old: [String: Any] = ["label": "HealBot", "file": "HealBot_26.12.01.zip", "enabled": false, "status": "Off",
+                                  "url": "https://edge.forgecdn.net/files/9945/198/HealBot_26.12.01.zip",
+                                  "sha256": String(repeating: "0", count: 64), "names": ["HealBot"]]
+        let mine: [String: Any] = ["label": "Mine", "url": "https://edge.forgecdn.net/files/1/2/Mine.zip", "enabled": true]
+        defaults.set([old, mine], forKey: "sp_addon_links_forever")
+        sp_addon_links_seed(defaults, "forever")
+        let offered = try XCTUnwrap(defaults.stringArray(forKey: "sp_addon_links_seeded_labels_forever"))
+        defaults.set([old, mine], forKey: "sp_addon_links_forever")
+        sp_addon_links_seed(defaults, "forever")
+        XCTAssertEqual(defaults.stringArray(forKey: "sp_addon_links_seeded_labels_forever"), offered)
+        let links = try XCTUnwrap(defaults.array(forKey: "sp_addon_links_forever") as? [[String: Any]])
+        XCTAssertEqual(links.count, 2)
+        XCTAssertEqual(links[0]["url"] as? String, "https://edge.forgecdn.net/files/10404/261/HealBot_26.12.18.zip")
+        XCTAssertEqual(links[0]["file"] as? String, "HealBot_26.12.18.zip")
+        XCTAssertEqual(links[0]["names"] as? [String], ["HealBot", "HealBot_ExtraSkins", "HealBot_Tips"])
+        XCTAssertEqual(links[0]["enabled"] as? Bool, false, "off stays off")
+        XCTAssertNil(links[0]["status"])
+        XCTAssertEqual(links[1]["url"] as? String, mine["url"] as? String, "a link of the person's own is left alone")
+    }
+
+    func testEarlierPinsCachesAreDeleted() throws {
+        let fm = FileManager.default
+        let cache = root.appending(path: "cache"), game = root.appending(path: "game")
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        let zip = cache.appending(path: "QuestieDB-1.1.13-all.zip")
+        let record = cache.appending(path: "QuestieDB-1.1.13-all.zip.game.installed")
+        try Data("zip".utf8).write(to: zip)
+        try Data("record".utf8).write(to: record)
+        let everything = Set(sp_addon_catalog("forever"))
+        let none: SPFetch = { _, _, _ in nil }
+        _ = sp_default_addons_place(cache.path, game.path, "forever", everything, [], none, NSMutableDictionary())
+        XCTAssertFalse(fm.fileExists(atPath: zip.path) || fm.fileExists(atPath: record.path))
     }
 }

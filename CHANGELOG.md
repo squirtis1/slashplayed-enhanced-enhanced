@@ -13,6 +13,8 @@ All notable changes to Slashplayed are documented here. The format is based on
 - RXP Cozy Sleeping Bag, a RestedXP guide for Forever's Cozy Sleeping Bag quest chain (Horde and
   Alliance), in each Forever install's Added addons. It needs RestedXP Guides, also in Added. Open
   it from RestedXP's guide list: RestedXP Cozy Sleeping Bag > Cozy Sleeping Bag.
+- Combo Points on Plate, which shows your combo points on your target's nameplate (for rogues and
+  cat-form druids), in each Forever install's Added addons. /cpp opens its options.
 - Settings > About shows which build you're on (Build, for example companion-1.12.3-pre.31), so you
   can tell prereleases of the same version apart.
 - A light vibration as you press the keyboard buttons (Ctrl, Shift, Alt, Tab, Space, ESC, Layout,
@@ -138,6 +140,10 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Changed
 
+- Addons updated to their latest releases: Bagnon 12.1.18, Questie 12.21.0 with QuestieDB 1.1.15,
+  HealBot 26.12.18, RestedXP Guides 4.11.44, SpellActivationOverlay 3.2.3, and BetterSwingTimer
+  0.1.31. The ones already in your Added list move to the new versions too (one switched off stays
+  off), and the old downloads are deleted to free their space.
 - Everything from the original Slashplayed up to 1.12.3 is in, on top of Enhanced's additions (see its
   release notes below). Above all, the iPad or iPhone now runs the game's own program unchanged, so it
   installs and updates games with no signing key: a device set up from Windows no longer says it "has

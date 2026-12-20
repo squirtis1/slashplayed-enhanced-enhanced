@@ -332,7 +332,7 @@ Slashplayed's own folders includes SPTouchBars. Each addon is downloaded from it
 redistributed in the app.
 
 Bagnon is downloaded separately from its publisher on the first game launch (`sp_default_addons_place` in
-`spdefaultaddons.m`), rather than redistributed in the app. CurseForge file 9546609 (12.1.9) supports all five
+`spdefaultaddons.m`), rather than redistributed in the app. CurseForge file 10214741 (12.1.18) supports all five
 flavors. Its URL and SHA-256 are pinned together in the installer. The ZIP is cached in
 `Library/spaddons/`, checked before each use, and unpacked into the selected game's `Interface/AddOns/`,
 including BagBrother, Bagnon, Bagnon_Bank, Bagnon_Config, and Bagnon_GuildBank. A cached package repairs
@@ -352,6 +352,12 @@ reads its top folders from the ZIP (each must hold its own TOC; loose files besi
 the app's own addons can't be named), pins it to that SHA-256 and those folders, and installs it through
 the same installer, writing a status back for Settings. A link installing a catalog entry's folders
 replaces it. Removing a link queues its folders in `sp_addon_links_removed_<flavor>` for the next start.
+
+Entries marked `added` are seeded into Added once per label (`sp_addon_links_seed`), each as a link that
+carries its own copy of the pin. A pin update in the catalog would never reach those copies, so each updated entry
+lists its earlier pins under `was`. At every start, a link whose URL is an earlier pin takes the current URL, SHA-256, folders,
+and file name, and keeps its label and switch. The earlier pins' caches, and this game's records of them,
+are deleted before the catalog is placed. The new package installs over the same folders.
 
 **Addons people install** (`spaddons.m`, Foundation only and tested in the companion's `AddonsTests`; its
 Settings pages are `spaddonsscreen.swift`). There's no key and no partner: the catalog,

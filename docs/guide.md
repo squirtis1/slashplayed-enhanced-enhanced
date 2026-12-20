@@ -182,7 +182,7 @@ status. Switch one off, or swipe left to delete it, and its folder is removed at
 settings stay); **Restore Deleted** brings deleted defaults back. Questie needs **QuestieDB**, its quest database, which
 is listed right after it: keep both on. HealBot, RestedXP Guides, BetterSwingTimer,
 SpellActivationOverlay, ShieldBoard, Arcane Blast Bar, Right Click Mage Scrolls, and, for Forever, RXP Cozy Sleeping Bag (a
-RestedXP guide for the Cozy Sleeping Bag quest chain) start in **Added**. **Added** installs other addons from
+RestedXP guide for the Cozy Sleeping Bag quest chain) and Combo Points on Plate start in **Added**. **Added** installs other addons from
 CurseForge: tap **Download** on the addon, then the download button (a down
 arrow, toward the bottom right). When Safari asks whether to download the `.zip`, close that popup, press
 and hold **Try Again**, and copy its link. Paste it, and tap **Add Link**. A

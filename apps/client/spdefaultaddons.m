@@ -241,28 +241,34 @@ BOOL sp_addon_download(NSString *cache, NSString *game, NSURL *url, NSString *sh
 // list once instead (sp_addon_links_seed), already pinned, where they can be switched off or deleted like any
 // link. Checked 2026-12-06: every TOC here lists Forever's 16001; the five-flavor ones list Classic Era's 11509, Anniversary's 20506, MoP Classic's 50504, and
 // Retail's 120105 too.
+// `was` lists an entry's earlier pins. Their caches are deleted (sp_default_addons_place), and an Added link
+// still on one moves to the current pin (sp_addon_links_seed): a link keeps its own copy of the pin it was
+// seeded with, so without this an update here would never reach a device seeded before it.
 static NSArray<NSDictionary *> *sp_default_addons(void) {
     NSArray *five = @[@"classic_era", @"anniversary", @"classic", @"retail", @"forever"];
     return @[
-        // CurseForge file 9546609, published by Jaliborc.
-        @{@"label": @"Bagnon", @"file": @"Bagnon-12.1.9.zip",
-          @"url": @"https://edge.forgecdn.net/files/9546/609/Bagnon-12.1.9.zip",
-          @"sha256": @"18d274f99ff3ca02cb73947b5e36c13fea555fb5a65f2bfc443e064ac15c0847",
+        // CurseForge file 10214741 (Bagnon 12.1.18), published by Jaliborc.
+        @{@"label": @"Bagnon", @"file": @"Bagnon-12.1.18.zip",
+          @"was": @[@{@"file": @"Bagnon-12.1.9.zip", @"url": @"https://edge.forgecdn.net/files/9546/609/Bagnon-12.1.9.zip"}],
+          @"url": @"https://edge.forgecdn.net/files/10214/741/Bagnon-12.1.18.zip",
+          @"sha256": @"e0aab009a462dbb80dc1c6503a8a5ada8919de51e04cddbb370ffb5b5b73d2b5",
           @"names": @[@"BagBrother", @"Bagnon", @"Bagnon_Bank", @"Bagnon_Config", @"Bagnon_GuildBank"], @"flavors": five},
         // CurseForge file 9950251 (Auctionator 358).
         @{@"label": @"Auctionator", @"file": @"Auctionator-358.zip",
           @"url": @"https://edge.forgecdn.net/files/9950/251/Auctionator-358.zip",
           @"sha256": @"32069dccc7d69e2398a1f601a7f45b90d20fee93b4fc16e2637757851e42853d",
           @"names": @[@"Auctionator"], @"flavors": five},
-        // CurseForge file 9945198 (HealBot Continued 26.12.01).
-        @{@"added": @YES, @"label": @"HealBot", @"file": @"HealBot_26.12.01.zip",
-          @"url": @"https://edge.forgecdn.net/files/9945/198/HealBot_26.12.01.zip",
-          @"sha256": @"8f9ba23f6b503762bf0f20988ffb7e7b771f91343e62f196943ed22356e45f40",
+        // CurseForge file 10404261 (HealBot Continued 26.12.18).
+        @{@"added": @YES, @"label": @"HealBot", @"file": @"HealBot_26.12.18.zip",
+          @"was": @[@{@"file": @"HealBot_26.12.01.zip", @"url": @"https://edge.forgecdn.net/files/9945/198/HealBot_26.12.01.zip"}],
+          @"url": @"https://edge.forgecdn.net/files/10404/261/HealBot_26.12.18.zip",
+          @"sha256": @"058bc38e93793552176ff75b303b4a8401efdf95983ffe66933a8c12791a8a56",
           @"names": @[@"HealBot", @"HealBot_ExtraSkins", @"HealBot_Tips"], @"flavors": five},
-        // RestedXP's own GitHub release (RestedXP/RXPGuides v4.11.42): the free addon and its free guides.
-        @{@"added": @YES, @"label": @"RestedXP Guides", @"file": @"RXPGuides-v4.11.42.zip",
-          @"url": @"https://github.com/RestedXP/RXPGuides/releases/download/v4.11.42/RXPGuides-v4.11.42.zip",
-          @"sha256": @"13a80aba7edcbaa7252477f4f9fc07f52bee8649b996bb8cf115cefb82c3376d",
+        // RestedXP's own GitHub release (RestedXP/RXPGuides v4.11.44): the free addon and its free guides.
+        @{@"added": @YES, @"label": @"RestedXP Guides", @"file": @"RXPGuides-v4.11.44.zip",
+          @"was": @[@{@"file": @"RXPGuides-v4.11.42.zip", @"url": @"https://github.com/RestedXP/RXPGuides/releases/download/v4.11.42/RXPGuides-v4.11.42.zip"}],
+          @"url": @"https://github.com/RestedXP/RXPGuides/releases/download/v4.11.44/RXPGuides-v4.11.44.zip",
+          @"sha256": @"ac67f9dfb1ae69134cdcfdd10aa0eefc76f58a215806482246f1ed5f77c445e4",
           @"names": @[@"RXPGuides"], @"flavors": five},
         // gnummers/RXPGuides-SleepingBag v1.0.0's release ZIP: a RestedXP guide for Forever's Cozy Sleeping Bag
         // quest chain (Horde and Alliance). Needs RestedXP Guides (its TOC's Dependencies), seeded above.
@@ -284,12 +290,13 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
           @"url": @"https://edge.forgecdn.net/files/10108/681/LayerSwap-1.14.75.zip",
           @"sha256": @"fce733ebd7dd018ad1b9fa8ad3a155eea9745342b0f0323bd9ed6c304ab8cc67",
           @"names": @[@"LayerSwap"], @"flavors": @[@"classic_era", @"anniversary", @"forever"]},
-        // CurseForge file 10116096 (BetterSwingTimer v0.1.30-forever, by MrGank): Forever only, a
+        // CurseForge file 10454628 (BetterSwingTimer v0.1.31-forever, by MrGank): Forever only, a
         // visual layer over Forever's native swing timer. All rights reserved, so each device fetches
         // the author's file from CurseForge.
-        @{@"added": @YES, @"label": @"BetterSwingTimer", @"file": @"BetterSwingTimer-v0.1.30-forever.zip",
-          @"url": @"https://edge.forgecdn.net/files/10116/96/BetterSwingTimer-v0.1.30-forever.zip",
-          @"sha256": @"017713682e3efa1e9bcc7fd854ce78cdc0513a9517c91dc38468806120686c25",
+        @{@"added": @YES, @"label": @"BetterSwingTimer", @"file": @"BetterSwingTimer-v0.1.31-forever.zip",
+          @"was": @[@{@"file": @"BetterSwingTimer-v0.1.30-forever.zip", @"url": @"https://edge.forgecdn.net/files/10116/96/BetterSwingTimer-v0.1.30-forever.zip"}],
+          @"url": @"https://edge.forgecdn.net/files/10454/628/BetterSwingTimer-v0.1.31-forever.zip",
+          @"sha256": @"27482bc2f9f433b8dbfe5badc7c8eb363c359e5678fd2db3d137ce3ffc388395",
           @"names": @[@"BetterSwingTimer"], @"flavors": @[@"forever"]},
         // CurseForge file 10015310 (Hide Quest Tracker 1.0.1): Forever only. Hides the default quest
         // objectives tracker; /hqt (a chat shortcut) toggles it. All rights reserved, so each device
@@ -298,11 +305,12 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
           @"url": @"https://edge.forgecdn.net/files/10015/310/HideQuestTracker1.0.1.zip",
           @"sha256": @"d9f7b13f92353ebebd925701a54be9132ae67aa24b130aa65b1c009770e1d7af",
           @"names": @[@"HideQuestTracker"], @"flavors": @[@"forever"]},
-        // CurseForge file 10171712 (SpellActivationOverlay 3.1.4, Forever build, by Ennvina, MIT):
+        // CurseForge file 10426593 (SpellActivationOverlay 3.2.3, Forever build, by Ennvina, MIT):
         // proc alerts around the character, like later expansions' spell activation overlays.
-        @{@"added": @YES, @"label": @"SpellActivationOverlay", @"file": @"SpellActivationOverlay-3.1.4-forever.zip",
-          @"url": @"https://edge.forgecdn.net/files/10171/712/SpellActivationOverlay-3.1.4-forever.zip",
-          @"sha256": @"c86c33fe2617366b17071df40b198f53b479309399e4807529a36d76a8a2e3a0",
+        @{@"added": @YES, @"label": @"SpellActivationOverlay", @"file": @"SpellActivationOverlay-3.2.3-forever.zip",
+          @"was": @[@{@"file": @"SpellActivationOverlay-3.1.4-forever.zip", @"url": @"https://edge.forgecdn.net/files/10171/712/SpellActivationOverlay-3.1.4-forever.zip"}],
+          @"url": @"https://edge.forgecdn.net/files/10426/593/SpellActivationOverlay-3.2.3-forever.zip",
+          @"sha256": @"04a6cc57cbc75e3e2371bec6837730ed8456e90abc7f757c67147259f1c95dda",
           @"names": @[@"SpellActivationOverlay"], @"flavors": @[@"forever"]},
         // CurseForge file 10087502 (ShieldBoard 1.6.2, by Billie_Jeanne, MIT): Forever only; /sboard.
         @{@"added": @YES, @"label": @"ShieldBoard", @"file": @"ShieldBoard-1.6.2.zip",
@@ -321,28 +329,36 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
           @"url": @"https://edge.forgecdn.net/files/9957/885/RightClickMageScrolls-1.0.1.zip",
           @"sha256": @"dd915aa69cff80fe8af8f4016c239fce5ef6f770c1ec13fccaa78f33c3ec1559",
           @"names": @[@"RightClickMageScrolls"], @"flavors": @[@"forever"]},
-        // CurseForge file 10189522 (Questie v12.19.1, GPLv3): one zip whose TOCs cover Classic Era
+        // CurseForge file 9835212 (Combo Points on Plate 1.10.0, project 1700537, by OldKronux, MIT): Forever only
+        // (its one TOC, 16001). The combo points on the target's nameplate, for rogues and cat-form druids; /cpp.
+        @{@"added": @YES, @"label": @"Combo Points on Plate", @"file": @"ComboPointsOnPlate-1.10.0.zip",
+          @"url": @"https://edge.forgecdn.net/files/9835/212/ComboPointsOnPlate-1.10.0.zip",
+          @"sha256": @"36e39fa7213f51276eb4769dc0c3183fa39acef77043ccbf64ed69e093aabbb0",
+          @"names": @[@"ComboPointsOnPlate"], @"flavors": @[@"forever"]},
+        // CurseForge file 10365101 (Questie v12.21.0, GPLv3): one zip whose TOCs cover Classic Era
         // (11509), TBC Anniversary (20506), MoP Classic (50504), and Forever (16001); none for Retail.
         // QuestieTrace is its companion folder and ships in the same zip.
-        @{@"label": @"Questie", @"file": @"Questie-v12.19.1.zip",
-          @"url": @"https://edge.forgecdn.net/files/10189/522/Questie-v12.19.1.zip",
-          @"sha256": @"3285e91c5d96f8b12f36fb4bce59e7fc3019deaf21fecc66b5c4082c1cdf1ba5",
+        @{@"label": @"Questie", @"file": @"Questie-v12.21.0.zip",
+          @"was": @[@{@"file": @"Questie-v12.19.1.zip", @"url": @"https://edge.forgecdn.net/files/10189/522/Questie-v12.19.1.zip"}],
+          @"url": @"https://edge.forgecdn.net/files/10365/101/Questie-v12.21.0.zip",
+          @"sha256": @"d6f5c2d4f3de70a8bff645ac86f31257415fb607ca0c8a9e1068d34e25e9e623",
           @"names": @[@"Questie", @"QuestieTrace"], @"flavors": @[@"classic_era", @"anniversary", @"classic", @"forever"]},
-        // QuestieDB v1.1.13 (GPLv3), the release Questie v12.19.1 was bundled with (Questie's tag
-        // bundle/v12.19.1+v1.1.13): since Questie 12 its database is this separate addon, which CurseForge's
+        // QuestieDB v1.1.15 (GPLv3), the release Questie v12.21.0 was bundled with (Questie's tag
+        // bundle/v12.21.0+v1.1.15): since Questie 12 its database is this separate addon, which CurseForge's
         // Questie ZIP leaves out (the CurseForge app adds it as a dependency), and without it Questie stops
         // with "QuestieDB not installed". Both answer database contract 6 (Questie's X-QuestieDB-Contract, this
         // TOC's X-Contract-Version), so keep the two pins in step. The -all ZIP holds one QuestieDB folder with
         // a TOC per game, Forever's included; none for Retail. From GitHub, since the CurseForge file isn't
         // pinned here yet.
-        @{@"label": @"QuestieDB", @"file": @"QuestieDB-1.1.13-all.zip",
-          @"url": @"https://github.com/Questie/QuestieDB/releases/download/v1.1.13/QuestieDB-1.1.13-all.zip",
-          @"sha256": @"8a32bbbe71ea76900c83d5b0c01558642d23ab6140b025f4d8b73bc14b0019d6",
+        @{@"label": @"QuestieDB", @"file": @"QuestieDB-1.1.15-all.zip",
+          @"was": @[@{@"file": @"QuestieDB-1.1.13-all.zip", @"url": @"https://github.com/Questie/QuestieDB/releases/download/v1.1.13/QuestieDB-1.1.13-all.zip"}],
+          @"url": @"https://github.com/Questie/QuestieDB/releases/download/v1.1.15/QuestieDB-1.1.15-all.zip",
+          @"sha256": @"2c2113a592d6764d4514bbc16f280a51a86fc02e2c39c60af32665c481ce754e",
           @"names": @[@"QuestieDB"], @"flavors": @[@"classic_era", @"anniversary", @"classic", @"forever"]},
         // CurseForge file 10232679 (MapWise 3.0.15, project 1727454, by MaeX78 per its TOC): a world map with
         // terrain, quest, and dungeon layers, for Forever only (its one TOC, 16001). It replaced OpenMap as the
         // default map (sp_retired_addons). It reads QuestieDB when present (X-MapWise-QuestieDB-Min-Version
-        // 1.0.10; the pin above is 1.1.13). All Rights Reserved, so each device fetches the author's file from
+        // 1.0.10; the pin above is 1.1.15). All Rights Reserved, so each device fetches the author's file from
         // CurseForge, as with Layer-Swap. 63 MB, 204 MB unpacked in 1,196 files, the largest just over 16 MB.
         @{@"label": @"MapWise", @"file": @"MapWise-3.0.15.zip",
           @"url": @"https://edge.forgecdn.net/files/10232/679/MapWise-3.0.15.zip",
@@ -410,9 +426,27 @@ void sp_addon_links_seed(NSUserDefaults *defaults, NSString *flavor) {
     NSMutableArray *fresh = [NSMutableArray array];
     for (NSDictionary *a in sp_default_addons())
         if ([a[@"added"] boolValue] && [a[@"flavors"] containsObject:flavor] && ![offered containsObject:a[@"label"]]) [fresh addObject:a];
-    if (!fresh.count && [defaults objectForKey:labelsKey]) return;
     NSString *linksKey = [@"sp_addon_links_" stringByAppendingString:flavor];
     NSMutableArray *links = [NSMutableArray arrayWithArray:[defaults arrayForKey:linksKey] ?: @[]];
+    // A link on an earlier catalog pin takes the current one, keeping its label and on/off: its next placement
+    // fetches the new file under the new cache name and installs it over the old folders.
+    BOOL moved = NO;
+    for (NSUInteger i = 0; i < links.count; i++) {
+        NSDictionary *link = links[i];
+        if (![link isKindOfClass:NSDictionary.class] || ![link[@"url"] isKindOfClass:NSString.class]) continue;
+        for (NSDictionary *a in sp_default_addons()) {
+            if (![a[@"added"] boolValue] || ![[a[@"was"] valueForKey:@"url"] containsObject:link[@"url"]]) continue;
+            NSMutableDictionary *now = [link mutableCopy];
+            now[@"url"] = a[@"url"]; now[@"sha256"] = a[@"sha256"]; now[@"names"] = a[@"names"]; now[@"file"] = a[@"file"];
+            [now removeObjectForKey:@"status"];
+            links[i] = now; moved = YES;
+            break;
+        }
+    }
+    if (!fresh.count && [defaults objectForKey:labelsKey]) {
+        if (moved) [defaults setObject:links forKey:linksKey];
+        return;
+    }
     NSMutableSet<NSString *> *urls = [NSMutableSet set];
     for (NSDictionary *link in links) if ([link isKindOfClass:NSDictionary.class] && [link[@"url"] isKindOfClass:NSString.class]) [urls addObject:link[@"url"]];
     // What the person chose about these while they were Defaults carries over: off stays off, deleted stays gone.
@@ -462,6 +496,14 @@ NSString *sp_default_addons_place(NSString *cache, NSString *game, NSString *fla
         // Uninstalling needs only the record, so the cache can go even while another game still has the files.
         [NSFileManager.defaultManager removeItemAtPath:zip error:nil];
     }
+    // Earlier pins' caches go (QuestieDB's alone is 86 MB), with this game's records of them; the current pin
+    // installs over the same folders. Every entry's, Added ones too: their links moved on before this runs.
+    for (NSDictionary *a in sp_default_addons())
+        for (NSDictionary *w in a[@"was"]) {
+            NSString *zip = [cache stringByAppendingPathComponent:w[@"file"]];
+            [NSFileManager.defaultManager removeItemAtPath:record_path(zip, game) error:nil];
+            [NSFileManager.defaultManager removeItemAtPath:zip error:nil];
+        }
     for (NSDictionary *a in sp_default_addons()) {
         if (![a[@"flavors"] containsObject:flavor] || [a[@"added"] boolValue]) continue;
         NSString *line = nil, *zip = [cache stringByAppendingPathComponent:a[@"file"]];
