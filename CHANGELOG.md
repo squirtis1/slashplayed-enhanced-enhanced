@@ -180,6 +180,8 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Fixed
 
+- A crash in the middle of play, when a setting changed in the background while the on-screen
+  controls were showing, no longer happens.
 - On an iPhone, putting a finger down to look around or tap after running on the joystick no longer
   spins the camera around (often to face the ground). The tap now lands where your finger is.
 - Questie starts again instead of stopping with "QuestieDB not installed". Its quest database is a
