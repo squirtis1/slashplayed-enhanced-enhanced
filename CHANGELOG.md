@@ -140,9 +140,9 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Changed
 
-- Addons updated to their latest releases: Bagnon 12.1.18, Questie 12.21.0 with QuestieDB 1.1.15,
-  HealBot 26.12.18, RestedXP Guides 4.11.44, SpellActivationOverlay 3.2.3, and BetterSwingTimer
-  0.1.31. The ones already in your Added list move to the new versions too (one switched off stays
+- Addons updated to their latest releases: Bagnon 12.1.18, Auctionator 360, Questie 12.21.0 with
+  QuestieDB 1.1.15, HealBot 26.12.18, RestedXP Guides 4.11.44, OneForAll 6.18.0, Layer-Swap 1.14.86,
+  SpellActivationOverlay 3.2.3, and BetterSwingTimer 0.1.31. The ones already in your Added list move to the new versions too (one switched off stays
   off), and the old downloads are deleted to free their space.
 - Everything from the original Slashplayed up to 1.12.3 is in, on top of Enhanced's additions (see its
   release notes below). Above all, the iPad or iPhone now runs the game's own program unchanged, so it

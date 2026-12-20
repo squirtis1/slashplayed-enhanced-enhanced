@@ -253,10 +253,11 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
           @"url": @"https://edge.forgecdn.net/files/10214/741/Bagnon-12.1.18.zip",
           @"sha256": @"e0aab009a462dbb80dc1c6503a8a5ada8919de51e04cddbb370ffb5b5b73d2b5",
           @"names": @[@"BagBrother", @"Bagnon", @"Bagnon_Bank", @"Bagnon_Config", @"Bagnon_GuildBank"], @"flavors": five},
-        // CurseForge file 9950251 (Auctionator 358).
-        @{@"label": @"Auctionator", @"file": @"Auctionator-358.zip",
-          @"url": @"https://edge.forgecdn.net/files/9950/251/Auctionator-358.zip",
-          @"sha256": @"32069dccc7d69e2398a1f601a7f45b90d20fee93b4fc16e2637757851e42853d",
+        // CurseForge file 10356071 (Auctionator 360, project 6124, by plusmouse).
+        @{@"label": @"Auctionator", @"file": @"Auctionator-360.zip",
+          @"was": @[@{@"file": @"Auctionator-358.zip", @"url": @"https://edge.forgecdn.net/files/9950/251/Auctionator-358.zip"}],
+          @"url": @"https://edge.forgecdn.net/files/10356/71/Auctionator-360.zip",
+          @"sha256": @"2a9746f8225db5908cdc5c486ba1b8f929785bbbb0857dbf7e56d05649103ae5",
           @"names": @[@"Auctionator"], @"flavors": five},
         // CurseForge file 10404261 (HealBot Continued 26.12.18).
         @{@"added": @YES, @"label": @"HealBot", @"file": @"HealBot_26.12.18.zip",
@@ -277,18 +278,20 @@ static NSArray<NSDictionary *> *sp_default_addons(void) {
           @"url": @"https://github.com/gnummers/RXPGuides-SleepingBag/releases/download/v1.0.0/RXPGuides_SleepingBag-1.0.0.zip",
           @"sha256": @"b427405acf17afbdf2701641e800340af5298a35e1c23a50b9bda22846e6988a",
           @"names": @[@"RXPGuides_SleepingBag"], @"flavors": @[@"forever"]},
-        // CurseForge file 10080907 (OneForAll - Forever 6.10.0, by Smoergi): Forever only.
-        @{@"label": @"OneForAll", @"file": @"OneForAll-6.10.0.zip",
-          @"url": @"https://edge.forgecdn.net/files/10080/907/OneForAll-6.10.0.zip",
-          @"sha256": @"5d1af792cd9e16d8f606b4b7972c4e649f73ee40da40d333e779dd60c6ac464b",
+        // CurseForge file 10405994 (OneForAll - Forever 6.18.0, project 1714201, by Smoergi): Forever only.
+        @{@"label": @"OneForAll", @"file": @"OneForAll-6.18.0.zip",
+          @"was": @[@{@"file": @"OneForAll-6.10.0.zip", @"url": @"https://edge.forgecdn.net/files/10080/907/OneForAll-6.10.0.zip"}],
+          @"url": @"https://edge.forgecdn.net/files/10405/994/OneForAll-6.18.0.zip",
+          @"sha256": @"5f033022b5661737af595032a895f8ce5b62532eb61a41e7ec9377379bb91d24",
           @"names": @[@"OneForAll"], @"flavors": @[@"forever"]},
-        // CurseForge file 10108681 (Layer-Swap 1.14.75, by Adam5288): one zip whose TOCs list Forever,
+        // CurseForge file 10451146 (Layer-Swap 1.14.86, project 1710286, by Adam5288): one zip whose TOCs list Forever,
         // Classic Era, and Anniversary. /ls swaps layer; it hosts swaps for others from login until
         // turned off. Its license allows installing, not redistributing, so each device fetches the
         // author's file from CurseForge.
-        @{@"label": @"Layer-Swap", @"file": @"LayerSwap-1.14.75.zip",
-          @"url": @"https://edge.forgecdn.net/files/10108/681/LayerSwap-1.14.75.zip",
-          @"sha256": @"fce733ebd7dd018ad1b9fa8ad3a155eea9745342b0f0323bd9ed6c304ab8cc67",
+        @{@"label": @"Layer-Swap", @"file": @"LayerSwap-1.14.86.zip",
+          @"was": @[@{@"file": @"LayerSwap-1.14.75.zip", @"url": @"https://edge.forgecdn.net/files/10108/681/LayerSwap-1.14.75.zip"}],
+          @"url": @"https://edge.forgecdn.net/files/10451/146/LayerSwap-1.14.86.zip",
+          @"sha256": @"fa21d2957541b955af6d824a2588a157cda8dae43b121043275349ed6e23af85",
           @"names": @[@"LayerSwap"], @"flavors": @[@"classic_era", @"anniversary", @"forever"]},
         // CurseForge file 10454628 (BetterSwingTimer v0.1.31-forever, by MrGank): Forever only, a
         // visual layer over Forever's native swing timer. All rights reserved, so each device fetches
