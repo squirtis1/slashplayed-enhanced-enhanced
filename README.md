@@ -34,7 +34,7 @@ build and not the upstream app. Compared with the companion that came before it:
 | **Typing and chat** | An on-screen keyboard behind the Chat key, copy and paste through the device clipboard, and chat quick picks (channels, emotes, `/hqt`, and common phrases) that wrap into rows. |
 | **Touch bars** | Up to 30 spell circles, grid snap in the layout editor, and a 48-point grid shared by every character. Interact and Target snap to the grid too. The utility bar holds up to 30 icons and has a **Vertical** switch. New sliders set icon opacity and see-through button opacity, including for Interact and Target. **Reset positions** now asks for a second tap. |
 | **Display** | A **High Frame Rate** setting (120 Hz on ProMotion iPhones), a two-line performance overlay in the top-left corner, a zoom slider under the minimap, and Look Speed up to 8×. |
-| **Addons installed for you** | Questie (with QuestieDB, its quest database), MapWise, Layer-Swap, BetterSwingTimer, Hide Quest Tracker, SpellActivationOverlay, ShieldBoard, Arcane Blast Bar, and Right Click Mage Scrolls, each on the game versions it supports. They're added to the addons that were already included (Bagnon, Auctionator, HealBot, RestedXP Guides with its Cozy Sleeping Bag guide for Forever, and OneForAll). Large addons are cached, and each one is unpacked only when it changes, so launches stay fast. |
+| **Addons installed for you** | A starter set, installed once per game through Slashplayed's addon manager: Bagnon, Auctionator, HealBot, RestedXP Guides (with its Cozy Sleeping Bag guide for Forever), Questie with QuestieDB, MapWise, OneForAll, Layer-Swap, BetterSwingTimer, Hide Quest Tracker, SpellActivationOverlay, ShieldBoard, Arcane Blast Bar, Right Click Mage Scrolls, and Combo Points on Plate, each on the game versions it supports. Each then updates from its source and can be removed like any addon. The addon manager also installs CurseForge addons from a download link and keeps them up to date, and removes any addon, even one copied in by hand. |
 
 The full list is in [CHANGELOG.md](CHANGELOG.md) under **Unreleased**. Builds from this fork are
 prereleases only.
@@ -69,7 +69,7 @@ playing feel more natural and the interface more finished.
 | **Movement and input** | An analog touch joystick, a right-click modifier for finger or Apple Pencil input, and optional Ctrl, Alt, Shift, and Space controls. |
 | **Controls that stay put** | Saved positions and sizes, hold-to-move feedback for the joystick and Space, and touch margins that help prevent accidental game taps. |
 | **Clearer settings and display choices** | A category sidebar, persistent control instructions, and in-game resolution choices that adapt to the display and orientation. |
-| **Bag management** | Bagnon and its required modules download from the publisher on first launch, then use a verified offline cache. |
+| **Bag management** | Bagnon and its required modules download from the publisher on first launch, then update from CurseForge. |
 
 The native input and settings improvements target iPad and iPhone. **SPTouchBars is for Forever**;
 the other game clients retain their existing action bars. The foundation still supports Apple
@@ -191,7 +191,7 @@ In-game voice chat isn't supported on the device yet
 2. Follow [Building from source](CONTRIBUTING.md#setup) for the Xcode, Rust, and dependency setup.
    Build with `apps/companion/build.sh`, then open the companion in `build/companion/`.
 3. Use the companion's setup assistant to pair your device and install the app. SPTouchBars is bundled
-   for Forever; Bagnon downloads on first game launch. In game, open **Settings > AddOns > SPTouchBars**
+   for Forever; the starter addons, Bagnon among them, download on each game's first launch. In game, open **Settings > AddOns > SPTouchBars**
    or type `/sptouch` to arrange the touch bars.
 4. Sign in using the normal Slashplayed flow, then play from the device. Type with a hardware keyboard,
    the Chat button's bar, or the on-screen keyboard (it comes up when a game text box gets focus).
@@ -230,8 +230,8 @@ explains.
 The native compatibility layer, companion, launcher, and original project are the work of
 [Paul Straw / Straw Dynamics and upstream contributors](https://github.com/paulstraw/slashplayed).
 Enhanced builds on that foundation with a focus on touch interaction and practical UI refinements.
-Bagnon remains a separate third-party addon, downloaded from its publisher rather than redistributed
-in this repository.
+The starter addons, Bagnon among them, remain third-party addons, each downloaded from its publisher
+rather than redistributed in this repository.
 
 [MIT](LICENSE). Copyright (c) 2026 Straw Dynamics. The third-party licenses ship in the companion
 (About Slashplayed Companion > Acknowledgements) and in the device app.

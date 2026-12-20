@@ -312,7 +312,7 @@ final class AddonsTests: XCTestCase {
 
         // The latest release, recorded for the list's update.
         server.files[api] = try JSONSerialization.data(withJSONObject: ["tag_name": "v10", "assets": [asset("kui.zip", retail)]])
-        XCTAssertEqual(sp_addons_check_github(record.path, "retail", server.fetch), "kesava/kui v10")
+        XCTAssertEqual(sp_addons_check_links(record.path, "retail", server.fetch), "kesava/kui v10")
         let row = list(cat).first { $0["id"] as? String == "github:kesava/kui" }
         XCTAssertEqual(row?["update"] as? Bool, true)
         XCTAssertEqual(row?["latest"] as? String, "v10")
@@ -325,4 +325,171 @@ final class AddonsTests: XCTestCase {
         XCTAssertEqual(problem, "The addon catalog needs a newer Slashplayed.")
         XCTAssertNil(sp_addons_catalog(Data("<html>".utf8), &problem))
     }
+
+    // ---- this repo's additions
+
+    func recorded() throws -> [[String: Any]] {
+        let d = try JSONSerialization.jsonObject(with: Data(contentsOf: record)) as? [String: Any]
+        return d?["addons"] as? [[String: Any]] ?? []
+    }
+
+    static func cfList(_ project: String) -> String {
+        "https://www.curseforge.com/api/v1/mods/\(project)/files?pageIndex=0&pageSize=50&sort=dateCreated&sortDescending=true&removeAlphas=true"
+    }
+
+    static func cfFiles(_ files: [(Int, String, Data, [String], Int)]) -> Data {
+        try! JSONSerialization.data(withJSONObject: ["data": files.map {
+            ["id": $0.0, "fileName": $0.1, "fileLength": $0.2.count, "gameVersions": $0.3, "releaseType": $0.4]
+        }])
+    }
+
+    /// A link to one zip: a CurseForge download link (the project's, named by its TOC once downloaded), a
+    /// forgecdn.net file, or a GitHub release's zip; anything else says what to paste.
+    func testZipLinks() throws {
+        let server = Server()
+        let v1 = Self.zip(["Plates/Plates.toc": Self.toc("Combo |cffff0000Plates|r", version: "1")])
+        server.files[Self.cfList("123")] = Self.cfFiles([(456, "Plates-1.zip", v1, ["12.1.5"], 1)])
+        server.files["https://www.curseforge.com/api/v1/mods/123/files/456/download"] = v1
+        var problem: NSString?
+        let e = try XCTUnwrap(sp_addons_link("https://www.curseforge.com/api/v1/mods/123/files/456/download", "retail", server.fetch, &problem)
+                              as? [String: Any], problem as String? ?? "")
+        XCTAssertEqual(e["id"] as? String, "curseforge:123")
+        XCTAssertEqual(e["source"] as? String, "curseforge")
+        XCTAssertEqual(e["version"] as? String, "Plates-1")
+        XCTAssertEqual(e["fileId"] as? Int, 456)
+        let (line, why) = install(e, nil, server)
+        XCTAssertEqual(line, "installed curseforge:123 Plates-1 (Plates, \(v1.count) bytes)", why ?? "")
+        let a = try XCTUnwrap(recorded().first)
+        XCTAssertEqual(a["name"] as? String, "Combo Plates", "its TOC's title, color codes gone")
+        XCTAssertEqual(a["project"] as? String, "123")
+        XCTAssertEqual(list(nil).first?["source"] as? String, "curseforge")
+
+        let cdn = try XCTUnwrap(sp_addons_link("https://edge.forgecdn.net/files/9835/212/Plates-1.10.0.zip", "retail", server.fetch, &problem) as? [String: Any])
+        XCTAssertEqual(cdn["source"] as? String, "link")
+        XCTAssertEqual(cdn["fileId"] as? Int, 9_835_212)
+        let gh = try XCTUnwrap(sp_addons_link("https://github.com/Owner/Repo/releases/download/v2/Repo-v2.zip", "retail", server.fetch, &problem) as? [String: Any])
+        XCTAssertEqual(gh["id"] as? String, "github:owner/repo")
+        XCTAssertEqual(gh["version"] as? String, "v2")
+        for bad in ["http://edge.forgecdn.net/files/1/2/A.zip", "https://www.curseforge.com/wow/addons/plates",
+                    "https://example.com/files/A.zip", "https://edge.forgecdn.net/files/1/2/A.exe"] {
+            XCTAssertNil(sp_addons_link(bad, "retail", server.fetch, &problem), bad)
+            XCTAssertTrue((problem as String? ?? "").hasPrefix("Paste a CurseForge download link"), bad)
+        }
+    }
+
+    /// A CurseForge addon updates to its project's newest release for the game: betas, alphas, and other
+    /// games' files are passed over.
+    func testCurseForgeUpdates() throws {
+        let server = Server()
+        let v1 = Self.zip(["Plates/Plates.toc": Self.toc("Plates", version: "1")])
+        let v2 = Self.zip(["Plates/Plates.toc": Self.toc("Plates", version: "2")])
+        server.files[Self.cfList("123")] = Self.cfFiles([(456, "Plates-1.zip", v1, ["12.1.5"], 1)])
+        server.files["https://www.curseforge.com/api/v1/mods/123/files/456/download"] = v1
+        var problem: NSString?
+        _ = install(sp_addons_link("https://www.curseforge.com/api/v1/mods/123/files/456/download", "retail", server.fetch, &problem)!, nil, server)
+        XCTAssertNil(list(nil).first?["update"])
+
+        server.files[Self.cfList("123")] = Self.cfFiles([(900, "Plates-3-beta.zip", v2, ["12.1.5"], 2), (800, "Plates-2-forever.zip", v2, ["1.60.1"], 1),
+                                                         (700, "Plates-2.zip", v2, ["12.1.5", "1.15.9"], 1), (456, "Plates-1.zip", v1, ["12.1.5"], 1)])
+        let newest = try XCTUnwrap(sp_addons_curseforge("123", "retail", server.fetch, &problem) as? [String: Any])
+        XCTAssertEqual(newest["fileId"] as? Int, 700)
+        XCTAssertEqual((sp_addons_curseforge("123", "forever", server.fetch, &problem) as? [String: Any])?["fileId"] as? Int, 800)
+        XCTAssertNil(sp_addons_curseforge("123", "classic", server.fetch, &problem))
+        XCTAssertEqual(sp_addons_check_links(record.path, "retail", server.fetch), "curseforge 123 Plates-2")
+        let row = try XCTUnwrap(list(nil).first)
+        XCTAssertEqual(row["update"] as? Bool, true)
+        XCTAssertEqual(row["latest"] as? String, "Plates-2")
+        server.files["https://www.curseforge.com/api/v1/mods/123/files/700/download"] = v2
+        let (line, why) = install(newest, nil, server)
+        XCTAssertEqual(line, "updated curseforge:123 Plates-1 to Plates-2 (Plates, \(v2.count) bytes)", why ?? "")
+        XCTAssertNil(list(nil).first?["update"])
+        XCTAssertTrue(text("Plates/Plates.toc")?.contains("## Version: 2") ?? false)
+    }
+
+    /// A link for an addon another record has (the catalog's, a starter's) takes that record's place.
+    func testAnotherSourceReplacesTheRecord() throws {
+        let server = Server()
+        let z = Self.zip(["Grid2/Grid2.toc": Self.toc("Grid2", version: "1")])
+        let cat = catalog([entry("grid2", "1.0", z, folders: ["Grid2"])])
+        server.files["https://example.com/grid2-1.0.zip"] = z
+        _ = install((sp_addons_offered(cat as? [AnyHashable: Any], "retail") as! [[String: Any]])[0], cat, server)
+        server.files["https://edge.forgecdn.net/files/1/2/Grid2-2.zip"] = z
+        var problem: NSString?
+        let (line, why) = install(sp_addons_link("https://edge.forgecdn.net/files/1/2/Grid2-2.zip", "retail", server.fetch, &problem)!, cat, server)
+        XCTAssertNotNil(line, why ?? "")
+        XCTAssertEqual(try recorded().map { $0["id"] as? String }, ["link:forgecdn/1/2/grid2-2.zip"])
+        XCTAssertEqual(list(cat).count, 1)
+    }
+
+    /// Any folder can be removed now, one added in Files too, but never Slashplayed's own or one a record owns.
+    func testRemovingFoldersAddedByHand() throws {
+        try put("SPMovie/SPMovie.lua", "ours")
+        try put("MyHack/MyHack.toc", Self.toc("My Hack", version: "0.1"))
+        let server = Server()
+        let z = Self.zip(["Grid2/Grid2.toc": Self.toc("Grid2", version: "1")])
+        let cat = catalog([entry("grid2", "1.0", z, folders: ["Grid2"])])
+        server.files["https://example.com/grid2-1.0.zip"] = z
+        _ = install((sp_addons_offered(cat as? [AnyHashable: Any], "retail") as! [[String: Any]])[0], cat, server)
+        var why: NSString?
+        XCTAssertEqual(sp_addons_remove_folders(["MyHack", "SPMovie", "Grid2", "../x"], game.path, record.path, staging.path, &why), "removed MyHack")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: addons.path).sorted(), ["Grid2", "SPMovie"])
+        XCTAssertNil(sp_addons_remove_folders(["MyHack"], game.path, record.path, staging.path, &why))
+    }
+
+    /// What the older manager installed is adopted: named after the starter with the same folders (an older
+    /// file than its pin shows as an update), or after the link it came from; removed links' folders go.
+    func testOlderManagersInstallsAreAdopted() throws {
+        let legacy = root.appending(path: "Library/spaddons")
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        func mark(_ zip: String, _ sha: String, _ files: [String]) throws {
+            let lines = [sha, "1"] + files.map { "1\t\($0)" }
+            try Data(lines.joined(separator: "\n").utf8).write(to: legacy.appending(path: "\(zip)._retail_.installed"))
+        }
+        for f in ["Bag/Bag.toc", "BagData/BagData.toc", "Plates/Plates.toc", "Gone/Gone.toc", "Hand/Hand.toc"] { try put(f, "x") }
+        try mark("Bag-1.zip", String(repeating: "a", count: 64), ["Bag/Bag.toc", "BagData/BagData.toc"])
+        try mark("link-0123.zip", String(repeating: "b", count: 64), ["Plates/Plates.toc"])
+        try mark("Missing-1.zip", String(repeating: "c", count: 64), ["Missing/Missing.toc"])
+        let starter: [[String: Any]] = [["id": "curseforge:1", "name": "Bag", "source": "curseforge", "project": "1", "fileId": 99, "version": "Bag-2",
+                                         "folders": ["BagData", "Bag"], "file": ["sha256": String(repeating: "f", count: 64)]]]
+        let links: [[String: Any]] = [["label": "Plates", "url": "https://www.curseforge.com/api/v1/mods/7/files/8/download", "file": "link-0123.zip"]]
+        let ids = sp_addons_adopt(legacy.path, game.path, record.path, links, [["names": ["Gone"], "file": "g.zip"]], starter)
+        XCTAssertEqual(ids, ["curseforge:1", "curseforge:7"])
+        let r = try recorded()
+        XCTAssertEqual(r[0]["name"] as? String, "Bag")
+        XCTAssertEqual(r[0]["fileId"] as? Int, 0, "older than the pin, so the project's newest is an update")
+        XCTAssertEqual(r[0]["version"] as? String, "Bag-1")
+        XCTAssertEqual(r[1]["name"] as? String, "Plates")
+        XCTAssertEqual(r[1]["fileId"] as? Int, 8)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: addons.path).sorted(), ["Bag", "BagData", "Hand", "Plates"])
+        XCTAssertEqual(list(nil).map { $0["id"] as? String }, ["curseforge:1", "folder:Hand", "curseforge:7"])
+        // Once is enough: a second pass adds nothing.
+        XCTAssertEqual(sp_addons_adopt(legacy.path, game.path, record.path, links, [], starter), [])
+    }
+
+    /// The starter set: each pinned to an https file and its SHA-256, ids unique, each game's from the five,
+    /// what one needs before it, and Combo Points on Plate marked new (the older manager never offered it).
+    func testStarterSet() throws {
+        let starter = sp_addons_starter() as! [[String: Any]]
+        XCTAssertEqual(Set(starter.compactMap { $0["id"] as? String }).count, starter.count)
+        let games: Set<String> = ["classic_era", "anniversary", "classic", "retail", "forever"]
+        for e in starter {
+            let file = try XCTUnwrap(e["file"] as? [String: Any], "\(e)")
+            XCTAssertTrue((file["url"] as? String ?? "").hasPrefix("https://"), "\(e)")
+            XCTAssertEqual((file["sha256"] as? String)?.count, 64, "\(e)")
+            XCTAssertFalse((e["folders"] as? [String] ?? []).isEmpty, "\(e)")
+            XCTAssertTrue(Set(e["flavors"] as? [String] ?? ["?"]).isSubset(of: games), "\(e)")
+            switch e["source"] as? String {
+            case "curseforge": XCTAssertNotNil(e["project"]); XCTAssertNotNil(e["fileId"])
+            case "github": XCTAssertNotNil(e["repo"])
+            case "link": XCTAssertTrue((e["id"] as? String ?? "").hasPrefix("link:"))
+            default: XCTFail("\(e)")
+            }
+        }
+        let names = starter.compactMap { $0["name"] as? String }
+        XCTAssertLessThan(try XCTUnwrap(names.firstIndex(of: "QuestieDB")), try XCTUnwrap(names.firstIndex(of: "Questie")))
+        XCTAssertLessThan(try XCTUnwrap(names.firstIndex(of: "RestedXP Guides")), try XCTUnwrap(names.firstIndex(of: "RXP Cozy Sleeping Bag")))
+        XCTAssertEqual(starter.filter { $0["new"] as? Bool == true }.compactMap { $0["name"] as? String }, ["Combo Points on Plate"])
+        XCTAssertFalse(names.contains("OpenMap"))
+    }
 }
+

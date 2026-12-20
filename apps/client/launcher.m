@@ -46,8 +46,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #import <Security/Security.h>
-#import "spaddons.h"  // sp_addons_background, sp_addons_hold
-#import "spdefaultaddons.h"  // sp_default_addons_place, the links
+#import "spaddons.h"  // sp_addons_migrate, sp_addons_background, sp_addons_starter_place, sp_addons_hold
 #import "spcdn.h"  // sp_table_row, sp_build_info_for_image, sp_flavor_info, sp_slice_retire
 
 static void say(NSString *s) {
@@ -270,48 +269,6 @@ static void default_render_scale(NSString *flavor) {
 // Never without the switch: people answer the narrator question themselves. Only lines the file doesn't
 // have, so a value the game or a person set stays. The photosensitivity warning is left alone: it
 // dismisses itself.
-// The downloaded addons (spaddons.m), from Settings > Games > a game > Addons: links removed there first
-// (sp_addon_links_removed_<flavor>: their folders go), then each added link (sp_addon_links_<flavor>), pinned
-// on its first download and saved back with a status Settings shows, then the catalog, minus the labels
-// switched off (sp_addons_off_<flavor>) or deleted (sp_addons_deleted_<flavor>) and any whose folders a link
-// installs, each one's status saved for Settings (sp_addons_status_<flavor>). The cached ZIPs also repair
-// missing files offline, and a failed download never prevents starting the game.
-static void place_addons(NSString *flavor, void (^pump)(double)) {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    NSString *cache = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/spaddons"];
-    NSString *game = [NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Documents/_%@_", flavor]];
-    NSString *linksKey = [@"sp_addon_links_" stringByAppendingString:flavor];
-    NSString *removedKey = [@"sp_addon_links_removed_" stringByAppendingString:flavor];
-    SPFetch fetch = sp_cdn_session(pump, 8, nil);
-    sp_addon_links_seed(defaults, flavor);
-    for (NSDictionary *gone in [defaults arrayForKey:removedKey]) {
-        if (![gone isKindOfClass:NSDictionary.class] || ![gone[@"names"] isKindOfClass:NSArray.class] ||
-            ![gone[@"file"] isKindOfClass:NSString.class] || [gone[@"file"] containsString:@"/"]) continue;
-        NSString *line = nil;
-        sp_addon_uninstall([cache stringByAppendingPathComponent:gone[@"file"]], game, gone[@"names"], &line);
-        say(line);
-    }
-    [defaults removeObjectForKey:removedKey];
-    NSMutableArray *links = [NSMutableArray array];
-    NSMutableSet<NSString *> *taken = [NSMutableSet set];
-    for (NSDictionary *link in [defaults arrayForKey:linksKey]) {
-        if (![link isKindOfClass:NSDictionary.class]) continue;
-        NSString *line = nil;
-        NSDictionary *placed = sp_addon_link_place(cache, game, link, fetch, &line);
-        say(line);
-        if (![placed[@"enabled"] isEqual:@NO] && [placed[@"names"] isKindOfClass:NSArray.class]) [taken addObjectsFromArray:placed[@"names"]];
-        [links addObject:placed];
-    }
-    if (links.count) [defaults setObject:links forKey:linksKey];
-    // Deleted defaults (sp_addons_deleted_<flavor>, hidden in Settings until restored) are off too.
-    NSMutableSet *off = [NSMutableSet setWithArray:[defaults arrayForKey:[@"sp_addons_off_" stringByAppendingString:flavor]] ?: @[]];
-    [off addObjectsFromArray:[defaults arrayForKey:[@"sp_addons_deleted_" stringByAppendingString:flavor]] ?: @[]];
-    NSMutableDictionary *status = [NSMutableDictionary dictionary];
-    NSString *lines = sp_default_addons_place(cache, game, flavor, off, taken, fetch, status);
-    [defaults setObject:status forKey:[@"sp_addons_status_" stringByAppendingString:flavor]];
-    for (NSString *line in [lines componentsSeparatedByString:@"\n"]) say(line);
-}
-
 static void skip_intro(NSString *flavor) {
     BOOL agent = [NSProcessInfo.processInfo.environment[@"SP_SKIP_INTRO"] isEqual:@"1"];
     NSMutableArray<NSArray<NSString *> *> *cvars = [NSMutableArray arrayWithObject:@[@"playIntroMovie", @"99"]];
@@ -784,8 +741,10 @@ int main(int argc, char **argv) {
     // load that would fail anyway: a new OS that took one away says so now.
     NSString *hooks = sp_guest_hooks_problem();
     if (hooks) fail_launch(hooks);
-    // The addons' check (spaddons.m), in the background while the start screen waits: a launch that names a
-    // game has no start screen to wait on, so it doesn't run then.
+    // This repo's older addon manager's installs, adopted by the one manager now (once; file work only), before
+    // anything reads the records. Then the addons' check (spaddons.m), in the background while the start screen
+    // waits: a launch that names a game has no start screen to wait on, so it doesn't run then.
+    sp_addons_migrate(flavors);
     if (!NSProcessInfo.processInfo.environment[@"SP_LAUNCH_FLAVOR"].length) sp_addons_background(flavors);
     NSString *saved = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/splaunch-flavor"];
     NSString *flavor, *library;
@@ -819,6 +778,9 @@ int main(int argc, char **argv) {
         if (!picked) fail_launch(problem);
         say(@"install: back to the start screen");
     }
+    // The starter set (spstarteraddons.m), each addon once per game: the first start of a game downloads them,
+    // after anything the check or Settings had under way (one queue). A failure is logged and tried next start.
+    sp_addons_starter_place(flavor, pump);
     // The game reads its AddOns from here on: an addon install or update still under way (Settings', or the
     // check's) puts nothing more there.
     sp_addons_hold();
@@ -839,7 +801,6 @@ int main(int argc, char **argv) {
                     [NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Documents/_%@_", flavor]],
                     flavor, TARGET_OS_VISION, &addons);
     say(addons);
-    place_addons(flavor, pump);
     launch_arguments(flavor, &argc, &argv);
     // Whether a newer build is out than the client's (sppatch.m), and Update if the person wants it, which puts
     // the new build's slice in place. Before the sign-in, so nobody signs in to then be told, and before the

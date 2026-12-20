@@ -67,8 +67,36 @@ NSString *_Nullable sp_addons_remove(NSString *ident, NSString *game, NSString *
                                      NSString *_Nullable *_Nonnull problem);
 
 // Stores the latest release of each GitHub-linked addon in `record` as its "latest" (fetching each repo's latest
-// release), for sp_addons_list's update. A line for the log.
-NSString *sp_addons_check_github(NSString *record, NSString *flavor, SPFetch fetch);
+// release), and each CurseForge one's newest file for the game ("latest" and "latestFile"), for sp_addons_list's
+// update. A line for the log.
+NSString *sp_addons_check_links(NSString *record, NSString *flavor, SPFetch fetch);
+
+// ---- this repo's additions: zip links, CurseForge, folders added by hand, and the starter set
+
+// A pasted link to one file resolved to something to install: a CurseForge download link
+// (www.curseforge.com/api/v1/mods/<project>/files/<file>/download: "curseforge", which then updates from the
+// project), a forgecdn.net zip ("link", updated by pasting a newer link), or a GitHub release's zip ("github",
+// which then follows the repository's releases). Its name comes from its TOC once it's downloaded. nil and
+// *problem for anything else.
+NSDictionary *_Nullable sp_addons_link(NSString *link, NSString *flavor, SPFetch fetch, NSString *_Nullable *_Nonnull problem);
+
+// A CurseForge project's newest release file for `flavor` (its game versions name the game's: 1.60 for
+// Forever, 1.15 for Classic Era, 2.5 for TBC Anniversary, 5.5 for MoP Classic, 12 for Retail), from the files
+// list curseforge.com's own pages read (no key). nil and *problem when there's none.
+NSDictionary *_Nullable sp_addons_curseforge(NSString *project, NSString *flavor, SPFetch fetch, NSString *_Nullable *_Nonnull problem);
+
+// Deletes `folders` from the game's AddOns: an addon no record owns (added in Files, or by an older manager),
+// never Slashplayed's own or a folder a record owns. A line for the log, or nil and *problem.
+NSString *_Nullable sp_addons_remove_folders(NSArray<NSString *> *folders, NSString *game, NSString *record, NSString *staging,
+                                             NSString *_Nullable *_Nonnull problem);
+
+// This repo's older addon manager's installs, adopted into `record` so they're listed, updated, and removed
+// here: each package recorded in `legacy` (Library/spaddons: <zip>.<game folder>.installed, its SHA-256 and
+// files) whose folders are still in AddOns, named after the `starter` entry with the same folders, or the
+// added link (`links`: label, url, file) it came from. The folders of `removed` links ({names}) that nothing
+// recorded owns are deleted. The ids adopted.
+NSArray<NSString *> *sp_addons_adopt(NSString *legacy, NSString *game, NSString *record, NSArray<NSDictionary *> *links,
+                                     NSArray<NSDictionary *> *removed, NSArray<NSDictionary *> *starter);
 
 // ---- the device's: each game's paths in the app's container, the catalog kept in Library/, and one serial
 // queue for everything below (a download and its swap never interleave with another's), each `done` on the
@@ -80,10 +108,11 @@ NSDictionary *_Nullable sp_addons_cached_catalog(void);
 NSArray<NSDictionary *> *sp_addons_rows(NSString *flavor);
 NSArray<NSDictionary *> *sp_addons_browse(NSString *flavor);
 NSString *sp_addons_folder(NSString *flavor);
-// Downloads the catalog and checks the game's GitHub links (sp_addons_check_github).
+// Downloads the catalog and checks the game's GitHub and CurseForge links (sp_addons_check_links).
 void sp_addons_refresh(NSString *flavor, void (^done)(NSString *_Nullable problem));
-// `action` on `argument`: "install" a catalog id, "update" a row's id, "remove" a recorded id, "link" a GitHub
-// link, or "update-all".
+// `action` on `argument`: "install" a catalog id, "update" a row's id, "remove" a row's id (a recorded addon, or
+// the folders of one added by hand), "link" a GitHub repository or a link to a zip (sp_addons_link), or
+// "update-all".
 void sp_addons_run(NSString *flavor, NSString *action, NSString *argument, void (^done)(NSString *_Nullable problem));
 // "Update addons automatically", for every game.
 BOOL sp_addons_auto(void);
@@ -92,6 +121,13 @@ void sp_addons_set_auto(BOOL on);
 // game's GitHub links, and with sp_addons_auto the updates of what Slashplayed installed. In the background,
 // logged, never on the screen.
 void sp_addons_background(NSArray<NSString *> *flavors);
+
+// The older manager's installs adopted (sp_addons_adopt), once: each game's, then its cache and settings go.
+// The starter addons the older manager already offered count as offered. Synchronous; file work only.
+void sp_addons_migrate(NSArray<NSString *> *flavors);
+// The starter set (spstarteraddons.m), each addon once per game (sp_addons_starter_<flavor>): installed before
+// the game's first start with it, and never again once deleted. Waits, pumping the run loop, for the queue.
+void sp_addons_starter_place(NSString *flavor, void (^pump)(double));
 
 // After this, nothing is swapped into any game's AddOns (an install's files are left in staging, and it fails):
 // the launcher calls it once a game is picked, since the game reads its AddOns from then on, in this process.

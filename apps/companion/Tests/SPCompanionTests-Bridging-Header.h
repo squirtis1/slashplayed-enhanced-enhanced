@@ -2,8 +2,8 @@
 // bind check, against the companion's BlizzardCDN and BindCheck, its client's checks (sp_slice_problem), and its
 // addon manager (AddonsTests).
 #import "../../client/spaddons.h"
-// This repo's own addon manager (AddonDownloadTests).
-#import "../../client/spdefaultaddons.h"
+// The starter set it installs (AddonsTests).
+#import "../../client/spstarteraddons.h"
 #import "../../client/spbind.h"
 #import "../../client/spcdn.h"
 // The start screen's logo paths (spstartscreen.swift draws them), which StartScreenLogoTests checks against the app icon.

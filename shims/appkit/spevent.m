@@ -519,9 +519,12 @@ static void sp_set_mouse_frozen(BOOL frozen) {
 
 // Ignores a down for a button already down and an up for one already up: buttons can be reported
 // by both the touch's button mask and GCMouse.
+// The move to the button's place (a finger's press or release where it is) is from whatever last placed the
+// pointer (sp_pointer_by_mouse): marking it the mouse's, as this once always did, made a finger's press keep the
+// cursor's offset from the pointer (sp_set_apart), which only a mouse's cursor may have.
 static void sp_mouse_button(NSInteger button, BOOL down, CGPoint p) {
     if (!!(sp_mouse_buttons & (1u << button)) == down) return;
-    if (p.x != sp_pointer.x || p.y != sp_pointer.y) sp_mouse_moved_to(p, sp_motion_type(), YES);
+    if (p.x != sp_pointer.x || p.y != sp_pointer.y) sp_mouse_moved_to(p, sp_motion_type(), sp_pointer_by_mouse);
     p = sp_mouse;  // differs while frozen
     NSUInteger type = button == 0 ? (down ? SPLeftMouseDown : SPLeftMouseUp)
                     : button == 1 ? (down ? SPRightMouseDown : SPRightMouseUp)
@@ -1295,6 +1298,9 @@ static double sp_chord_window(void) {
 #if !TARGET_OS_VISION
         if (sp_finger(t)) sp_pointer_offset = CGPointZero;  // the cursor goes where the finger lands
 #endif
+        // The first touch down places the pointer from now on, so it says whose it is: a finger's (or a pinch's)
+        // never goes apart from the cursor, and a press's move to it (sp_mouse_button) must not count as the mouse's.
+        if (_touches.firstObject == t) sp_pointer_by_mouse = [self sp_raw:t];
         if (!sp_click_touches && sp_assistive_mouse() && t.type == UITouchTypeDirect && t.majorRadiusTolerance == 0) {
             sp_click_touches = YES;
             sp_stub_log("input: AssistiveTouch clicks come as touches; the left button is theirs from now on");
@@ -1554,13 +1560,18 @@ static UIViewController *sp_make_root_view_controller(void) {
     sp_set_mouse_frozen(frozen);
 }
 // p: AppKit screen coordinates. The visionOS pointer can't be moved, so only the client's cursor moves;
-// the next pointer move brings it back to the pointer (unless frozen). An iPhone's cursor stays apart
-// from the pointer instead, as a Mac's pointer would be where it was warped to.
+// the next pointer move brings it back to the pointer (unless frozen). An iPhone's mouse cursor stays apart
+// from the pointer instead, as a Mac's pointer would be where it was warped to. Only a mouse's: with fingers
+// the cursor just moves, as it did before the apart offset (#161) came in. In gamepad mode (the on-screen
+// joystick is a virtual gamepad) the client warps the cursor to the window's middle every frame; going apart
+// there kept an offset from the middle to where the last finger lifted, re-made by each warp during a tap's
+// chord window after the landing finger cleared it, so the press went down that far from the finger and its
+// first move, back under the finger, dragged the camera around (a 180 to the ground, iPhone, 2026-12-20).
 + (void)sp_warpMouseTo:(CGPoint)p {
     static int logged;
     if (logged++ < 20)
         sp_stub_log([NSString stringWithFormat:@"input: cursor warped to %.0f,%.0f", p.x, p.y].UTF8String);
-    if (sp_assistive_mouse() && !sp_mouse_frozen) sp_set_apart(p);
+    if (sp_assistive_mouse() && sp_pointer_by_mouse && !sp_mouse_frozen) sp_set_apart(p);
     else sp_mouse = p;
     sp_cursor_update();
 }
