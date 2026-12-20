@@ -14,9 +14,8 @@
 // selection. Games has a page per game (the start screen's, in its order): the build it starts with and where
 // its client came from (spsource-<flavor>: from the Mac, or updated or installed on this device), its region (a
 // picker for every game, sp_game_set_region: Follow Mac or Automatic, its region without a pick, first, then
-// the regions), its WoW Account (splogin.m's, for a Battle.net login with several), Addons (the original's
-// catalog manager, spaddonsscreen.swift's pages, for an installed game), Default Addons (this repo's pinned
-// list and links, spdefaultaddons.m), Open in Files, and Reset Game Settings (after its alert). Account has
+// the regions), its WoW Account (splogin.m's, for a Battle.net login with several), Addons (the addon
+// manager, spaddonsscreen.swift's pages, for an installed game), Open in Files, and Reset Game Settings (after its alert). Account has
 // Battle.net and Signing (until when the app opens, and the Apple token it renews that with). About: the app's version and
 // Acknowledgements, the licenses of what the app ships.
 import SwiftUI
@@ -131,10 +130,9 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     }
 }
 
-// A game's Addons page and its catalog (spaddonsscreen.swift) are pages by flavor, as is its Default Addons
-// page (this repo's pinned list and links, DefaultAddonsView).
+// A game's Addons page and its catalog (spaddonsscreen.swift) are pages by flavor.
 enum Page: Hashable {
-    case joystick, buttons, chat, game(String), addons(String), browse(String), defaultAddons(String), acknowledgements,
+    case joystick, buttons, chat, game(String), addons(String), browse(String), acknowledgements,
          license(License)
 }
 
@@ -353,10 +351,10 @@ final class Settings: ObservableObject {
     // legacy backing scale (0 is Automatic) for compatibility with existing developer runs.
     // `files-<flavor>` is that game's Open in Files tapped. `region-<flavor>-<us|eu|kr|tw|follow>` picks that game's
     // Region, saved as a pick is (follow: Follow Mac, or Automatic, which deletes the pick). `addons-<flavor>` is that game's Addons
-    // page, `addons-browse-<flavor>` its catalog, and `addons-link-<flavor>` Add from GitHub's field;
-    // `addon-install-<flavor>-<catalog id>`, `addon-update-` and `addon-remove-<flavor>-<id>`, and `addon-link-<flavor>-<owner/repo>`
+    // page, `addons-browse-<flavor>` its catalog, and `addons-link-<flavor>` Add from Link's field;
+    // `addon-install-<flavor>-<catalog id>`, `addon-update-` and `addon-remove-<flavor>-<id>`, and `addon-link-<flavor>-<link or owner/repo>`
     // are those taps (a real install or removal, as a tap's is), the install with its dependency ask, the
-    // removal with no confirmation. `default-addons-<flavor>` is that game's Default Addons page. `relaunch` is a game's Exit Game:
+    // removal with no confirmation. `relaunch` is a game's Exit Game:
     // the app opens again on the start screen (sp_relaunch), else it exits. Once, when the sheet has appeared.
     private func presentDrill(_ screen: UIViewController) {
         screen.modalPresentationStyle = .fullScreen
@@ -422,7 +420,6 @@ final class Settings: ObservableObject {
             open = { say(sp_game_reset(f)); self.reload(); self.push(.games, [.game(f)]) }
         }
         if open == nil, let f = suffix("files-"), flavors.contains(f) { open = { self.openInFiles(f) } }
-        if open == nil, let f = suffix("default-addons-"), flavors.contains(f) { open = { self.push(.games, [.game(f), .defaultAddons(f)]) } }
         if open == nil, let f = suffix("addons-browse-"), flavors.contains(f) { open = { self.push(.games, [.game(f), .addons(f), .browse(f)]) } }
         if open == nil, let f = suffix("addons-link-"), flavors.contains(f) {
             open = { self.push(.games, [.game(f), .addons(f)]); self.addons(f).linkShown = true }
@@ -513,7 +510,6 @@ struct SettingsView: View {
                             case .acknowledgements: AcknowledgementsView(settings: settings)
                             case .addons(let f): AddonsView(addons: settings.addons(f), settings: settings)
                             case .browse(let f): AddonBrowseView(addons: settings.addons(f), settings: settings)
-                            case .defaultAddons(let flavor): DefaultAddonsView(settings: settings, flavor: flavor)
                             case .license(let license):
                                 LicenseView(license: license).navigationTitle(license.name).toolbar { DoneButton(settings: settings) }
                             default:
@@ -573,7 +569,6 @@ struct SettingsView: View {
         case .game(let flavor): sp_flavor_name(flavor)
         case .addons: "Addons"
         case .browse: "Catalog"
-        case .defaultAddons: "Default Addons"
         case .acknowledgements: "Acknowledgements"
         case .license(let license): license.name
         }
@@ -995,7 +990,6 @@ struct SettingsView: View {
             }
             GameAccountField(settings: settings, flavor: g.flavor, saved: g.account ?? "")
             if g.installed { NavigationLink("Addons", value: Page.addons(g.flavor)) }
-            NavigationLink("Default Addons", value: Page.defaultAddons(g.flavor))
             Button("Open in Files") { settings.openInFiles(g.flavor) }
             Button("Reset Game Settings", role: .destructive) { settings.confirmation = .reset(g.flavor) }
         } header: {
@@ -1035,136 +1029,6 @@ struct SettingsView: View {
             if let build = settings.now.build { LabeledContent("Build", value: build) }
             NavigationLink("Acknowledgements", value: Page.acknowledgements)
         }
-    }
-}
-
-// A game's Default Addons page (this repo's addon manager, spdefaultaddons.m, beside the original's catalog
-// manager, spaddonsscreen.swift's AddonsView): its downloaded addons, in two sections that look and work alike: Default (the pinned catalog) and
-// Added (links the person pastes). Each row has the addon's name, where it comes from and its status, a
-// switch, and swipe to delete. Nothing downloads here: the launcher reads these keys when the game next
-// starts (launcher.m's place_addons) and writes statuses back. sp_addons_off_<flavor> holds the switched-off
-// Default labels, sp_addons_deleted_<flavor> the deleted ones (hidden, and off, until Restore), and
-// sp_addons_status_<flavor> their last status; sp_addon_links_<flavor> the links (url and enabled, then
-// sha256, names, file, and status once tried); sp_addon_links_removed_<flavor> what a deleted link
-// installed, for the next start to remove.
-struct DefaultAddonsView: View {
-    let settings: Settings
-    let flavor: String
-    @State private var off: Set<String> = []
-    @State private var deleted: Set<String> = []
-    @State private var statuses: [String: String] = [:]
-    @State private var links: [[String: Any]] = []
-    @State private var draft = ""
-    @State private var problem: String?
-
-    private var offKey: String { "sp_addons_off_\(flavor)" }
-    private var deletedKey: String { "sp_addons_deleted_\(flavor)" }
-    private var linksKey: String { "sp_addon_links_\(flavor)" }
-    private var removedKey: String { "sp_addon_links_removed_\(flavor)" }
-    private var defaults: [String] { sp_addon_catalog(flavor).filter { !deleted.contains($0) } }
-
-    var body: some View {
-        List {
-            Section {
-                if defaults.isEmpty { Text("None").foregroundStyle(.secondary) }
-                ForEach(defaults, id: \.self) { label in
-                    row(name: label, source: sp_addon_catalog_source(label),
-                        status: off.contains(label) ? "Off" : statuses[label] ?? "Downloads the next time the game starts",
-                        on: Binding(get: { !off.contains(label) }, set: { on in
-                            if on { off.remove(label) } else { off.insert(label) }
-                            UserDefaults.standard.set(off.sorted(), forKey: offKey)
-                        }))
-                }
-                .onDelete { at in
-                    let shown = defaults
-                    for i in at { deleted.insert(shown[i]) }
-                    UserDefaults.standard.set(deleted.sorted(), forKey: deletedKey)
-                }
-                if !deleted.isEmpty {
-                    Button("Restore Deleted (\(deleted.count))") {
-                        off.subtract(deleted)
-                        deleted = []
-                        UserDefaults.standard.set(off.sorted(), forKey: offKey)
-                        UserDefaults.standard.removeObject(forKey: deletedKey)
-                    }
-                }
-            } header: {
-                Text("Default")
-            } footer: {
-                Text("The addons Slashplayed downloads for \(sp_flavor_name(flavor)). Turn one off, or swipe left to delete it, and its folder is removed the next time the game starts; its saved settings are kept. Restore Deleted brings deleted ones back.")
-            }
-            Section {
-                ForEach(links.indices, id: \.self) { i in
-                    let link = links[i]
-                    row(name: link["label"] as? String ?? (link["names"] as? [String])?.joined(separator: ", ") ?? "New addon",
-                        source: sp_addon_source(link["url"] as? String ?? ""),
-                        status: (link["enabled"] as? Bool) == false ? "Off" : link["status"] as? String ?? "Downloads the next time the game starts",
-                        on: Binding(get: { i < links.count && (links[i]["enabled"] as? Bool) != false }, set: { on in
-                            // Bounds-checked: a swiped-away row's binding can still be read once.
-                            guard i < links.count else { return }
-                            links[i]["enabled"] = on
-                            UserDefaults.standard.set(links, forKey: linksKey)
-                        }))
-                }
-                .onDelete(perform: remove)
-                TextField("Paste a download link", text: $draft)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .onSubmit(add)
-                Button("Add Link", action: add).disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-                if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
-            } header: {
-                Text("Added")
-            } footer: {
-                Text("On CurseForge, tap Download on the addon, then the download button (a down arrow, toward the bottom right). When Safari asks whether to download the .zip, close that popup, then press and hold Try Again and copy its link. A forgecdn.net file link or a GitHub release’s .zip works too. Each top folder in the ZIP must be an addon with its own .toc. The first download is kept: to update, delete the link (swipe left) and add the new file’s. An added addon that’s also a Default replaces it.")
-            }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle("Default Addons")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { DoneButton(settings: settings) }
-        .onAppear {
-            sp_addon_links_seed(UserDefaults.standard, flavor)
-            off = Set(UserDefaults.standard.stringArray(forKey: offKey) ?? [])
-            deleted = Set(UserDefaults.standard.stringArray(forKey: deletedKey) ?? [])
-            statuses = UserDefaults.standard.dictionary(forKey: "sp_addons_status_\(flavor)") as? [String: String] ?? [:]
-            links = (UserDefaults.standard.array(forKey: linksKey) as? [[String: Any]]) ?? []
-        }
-    }
-
-    // One addon, the same in both sections: its name, then where it's from and its status, and its switch.
-    private func row(name: String, source: String, status: String, on: Binding<Bool>) -> some View {
-        Toggle(isOn: on) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                Text([source, status].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func add() {
-        var why: NSString?
-        guard let url = sp_addon_link_url(draft, &why) else { problem = why as String?; return }
-        if links.contains(where: { ($0["url"] as? String) == url.absoluteString }) { problem = "That link is already added."; return }
-        links.append(["url": url.absoluteString, "enabled": true])
-        UserDefaults.standard.set(links, forKey: linksKey)
-        draft = ""
-        problem = nil
-    }
-
-    private func remove(_ at: IndexSet) {
-        var removed = UserDefaults.standard.array(forKey: removedKey) ?? []
-        for i in at {
-            // Only what the launcher installed (it saved names and file) has anything to delete.
-            if let names = links[i]["names"] as? [String], let file = links[i]["file"] as? String {
-                removed.append(["names": names, "file": file])
-            }
-        }
-        links.remove(atOffsets: at)
-        UserDefaults.standard.set(removed, forKey: removedKey)
-        UserDefaults.standard.set(links, forKey: linksKey)
     }
 }
 

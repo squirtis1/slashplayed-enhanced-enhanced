@@ -9,12 +9,12 @@ All notable changes to Slashplayed are documented here. The format is based on
 ### Added
 
 - MapWise, a world map with terrain, quest, and dungeon layers, downloads for Forever in place of
-  OpenMap (a 63 MB download, once). Switch it off in Settings > Games > Forever > Default Addons.
+  OpenMap (a 63 MB download, once).
 - RXP Cozy Sleeping Bag, a RestedXP guide for Forever's Cozy Sleeping Bag quest chain (Horde and
-  Alliance), in each Forever install's Added addons. It needs RestedXP Guides, also in Added. Open
+  Alliance), installed for Forever. It needs RestedXP Guides, also installed. Open
   it from RestedXP's guide list: RestedXP Cozy Sleeping Bag > Cozy Sleeping Bag.
 - Combo Points on Plate, which shows your combo points on your target's nameplate (for rogues and
-  cat-form druids), in each Forever install's Added addons. /cpp opens its options.
+  cat-form druids), installed for Forever. /cpp opens its options.
 - Settings > About shows which build you're on (Build, for example companion-1.12.3-pre.31), so you
   can tell prereleases of the same version apart.
 - A light vibration as you press the keyboard buttons (Ctrl, Shift, Alt, Tab, Space, ESC, Layout,
@@ -24,10 +24,11 @@ All notable changes to Slashplayed are documented here. The format is based on
   Haptics turns it off.
 - Your own chat quick picks (Settings > Controls > Chat): save /commands or phrases, and they show
   first in the chat bar's quick row, after the channels.
-- An Addons page for each game (Settings > Games > a game > Addons), in two matching sections:
-  Default, the addons Slashplayed downloads, and Added, others you add from a CurseForge download
-  link (or a GitHub release's ZIP). Any addon in either can be switched off or deleted, which removes
-  its folder at the next start; deleted defaults can be restored.
+- Add from Link on each game's Addons page (Settings > Games > a game > Addons) installs a
+  CurseForge addon from its download link and keeps it up to date with the newest release for that
+  game. A GitHub release's zip, or a repository as owner/repo, works too.
+- Remove works on every addon on the Addons page, including ones you copied in with Files: swipe
+  left on it, or touch and hold it.
 - An Opacity slider for the joystick and every on-screen button (Settings > Controls): below 100%
   fades them so more of the game shows, above 100% (up to 200%) makes them easier to see. A pressed
   button always shows solid.
@@ -142,23 +143,25 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 - Addons updated to their latest releases: Bagnon 12.1.18, Auctionator 360, Questie 12.21.0 with
   QuestieDB 1.1.15, HealBot 26.12.18, RestedXP Guides 4.11.44, OneForAll 6.18.0, Layer-Swap 1.14.86,
-  SpellActivationOverlay 3.2.3, and BetterSwingTimer 0.1.31. The ones already in your Added list move to the new versions too (one switched off stays
-  off), and the old downloads are deleted to free their space.
+  SpellActivationOverlay 3.2.3, and BetterSwingTimer 0.1.31.
+- One addon manager: Slashplayed's own Addons page now does everything, and Enhanced's Default
+  Addons page is gone. The addons Enhanced installed are a starter set, installed once in each game.
+  After that, each is an ordinary addon on the Addons page: it updates from CurseForge or GitHub, and
+  once removed it stays gone. Addons you already have are kept and listed there, with nothing
+  downloaded again, and Enhanced's old addon downloads (about half a gigabyte with Forever) are
+  deleted. There's no on/off switch any more; remove an addon instead.
 - Everything from the original Slashplayed up to 1.12.3 is in, on top of Enhanced's additions (see its
   release notes below). Above all, the iPad or iPhone now runs the game's own program unchanged, so it
   installs and updates games with no signing key: a device set up from Windows no longer says it "has
   no signing key to make it with". Run the Windows companion once more with the device plugged in to
   get the new app. Each game also gets the original's addon catalog (Settings > Games > a game >
-  Addons) beside Enhanced's own list, now called Default Addons.
+  Addons).
 - Slashplayed no longer requires LocalDevVPN, which Apple took off the App Store. Any loopback VPN on
   the iPad, iPhone, or Vision Pro that sends 10.7.0.1 back to the device works: setup no longer stops
   without LocalDevVPN, and when it isn't installed the device asks you to turn on your VPN in its own
   app, then starts the game once it's on. If you had LocalDevVPN, redownload it from your App Store
   purchases; Slashplayed still turns it on for you. The Mac or PC needs no VPN.
   ([#171](https://github.com/paulstraw/slashplayed/issues/171))
-- HealBot, RestedXP Guides, BetterSwingTimer, SpellActivationOverlay, ShieldBoard, Arcane Blast
-  Bar, and Right Click Mage Scrolls moved from Default to Added on the Addons page. They stay
-  installed, without downloading again, and keep any off switch you set.
 - Settings opens on its list (Controls, Display, Games, Account, About) instead of inside Controls.
 - Settings > Controls is reorganized: a Joystick page and a Buttons page (R and the keyboard buttons
   together, in one list), with what applies to all of them on Controls itself: Lock Controls,
@@ -181,8 +184,8 @@ All notable changes to Slashplayed are documented here. The format is based on
   spins the camera around (often to face the ground). The tap now lands where your finger is.
 - Questie starts again instead of stopping with "QuestieDB not installed". Its quest database is a
   separate addon now, QuestieDB, which downloads beside it for Classic Era, TBC Anniversary, MoP
-  Classic, and Forever. Keep both switched on in Default Addons. A QuestieDB you copied in by hand
-  is overwritten with this one (an 86 MB download, once).
+  Classic, and Forever. Keep both installed. A QuestieDB you copied in by hand is overwritten with
+  this one (an 86 MB download, once).
 - The joystick's ↔ move handle grows and shrinks with the joystick and sits on its ring, instead of
   drifting off to the corner of a large joystick.
 - Large addons and Questie install. A download over the installer's limit (226 MB, 589 MB
@@ -205,9 +208,8 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Removed
 
-- OpenMap is no longer one of the default addons; MapWise takes its place. What Slashplayed
-  installed of OpenMap is removed at each game's next start, unless you added it back yourself in
-  Added.
+- OpenMap is no longer one of the starter addons; MapWise takes its place. If you still have it,
+  remove it on the Addons page.
 
 ## [1.12.3] - 2026-12-06
 

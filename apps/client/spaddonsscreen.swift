@@ -1,6 +1,7 @@
 // Settings' Addons pages for one game (spsettings.swift pushes them from the game's section): Installed,
-// with each addon's version and where it updates from, Update, Update All, Remove, and the "Update
-// Automatically" switch; Browse, the catalog filtered to the game; Add from GitHub…; and Open AddOns Folder.
+// with each addon's version and where it updates from, Update, Update All, Remove (any addon, one added in Files
+// too), and the "Update Automatically" switch; Browse, the catalog filtered to the game; Add from Link… (a
+// CurseForge download link, a forgecdn.net or GitHub release zip, or a GitHub repository); and Open AddOns Folder.
 // The work is spaddons.m's, on its queue (sp_addons_run, through spswift.h); these pages only show what
 // it reads back (sp_addons_rows, sp_addons_browse) and say what went wrong.
 import SwiftUI
@@ -25,8 +26,6 @@ struct AddonRow: Identifiable, Hashable {
         updated = (d["updated"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
         needs = d["needs"] as? [String] ?? []
     }
-    // Installed by Slashplayed, so it can remove it; a folder added by hand is the person's to remove, in Files.
-    var removable: Bool { source == "catalog" || source == "github" }
 }
 
 // One addon the catalog offers for the game (sp_addons_offered).
@@ -79,7 +78,7 @@ final class Addons: ObservableObject {
         offered = sp_addons_browse(flavor).map { CatalogAddon($0 as NSDictionary) }
     }
 
-    // The catalog (and GitHub links' latest releases), once per sheet: the Installed page's updates come from it.
+    // The catalog (and GitHub and CurseForge links' latest files), once per sheet: the Installed page's updates come from it.
     // `then` runs once it's done.
     func refreshOnce(then: (() -> Void)? = nil) {
         if let then { afterRefresh.append(then) }
@@ -106,7 +105,7 @@ final class Addons: ObservableObject {
     }
 
     // Settings' addon-install, addon-update, addon-remove, and addon-link drills: the install tap (with its
-    // dependency ask), the update tap, the removal with no confirmation, or Add from GitHub with `id` typed, once
+    // dependency ask), the update tap, the removal with no confirmation, or Add from Link with `id` typed, once
     // the catalog's in.
     func drill(_ action: String, _ id: String) {
         refreshOnce { [self] in
@@ -193,6 +192,8 @@ private func detail(_ r: AddonRow) -> String {
     switch r.source {
     case "catalog": parts.append("From the catalog")
     case "github": parts.append("From GitHub")
+    case "curseforge": parts.append("From CurseForge")
+    case "link": parts.append("From a link")
     default: parts.append(r.catalog != nil ? "Added by hand, in the catalog" : "Updated by hand")
     }
     if let when = r.updated, let previous = r.previous, -when.timeIntervalSinceNow < 7 * 86400, !r.update {
@@ -254,16 +255,16 @@ struct AddonsView: View {
                     }
                 }
                 .swipeActions {
-                    if r.removable { Button("Remove", role: .destructive) { addons.ask = .remove(r) } }
+                    Button("Remove", role: .destructive) { addons.ask = .remove(r) }
                 }
                 .contextMenu {
-                    if r.removable { Button("Remove", systemImage: "trash", role: .destructive) { addons.ask = .remove(r) } }
+                    Button("Remove", systemImage: "trash", role: .destructive) { addons.ask = .remove(r) }
                 }
             }
         } header: {
             Text("Installed")
         } footer: {
-            Text("Changes apply the next time \(name) starts. Addons you added in Files are updated by hand, unless the catalog has them: then Update replaces them with the catalog’s.")
+            Text("Changes apply the next time \(name) starts. Swipe left on an addon to remove it. Addons you added in Files are updated by hand, unless the catalog has them: then Update replaces them with the catalog’s. One added from a forgecdn.net link updates when you add a newer link.")
         }
     }
 
@@ -289,11 +290,11 @@ struct AddonsView: View {
                 }
             }
             BusyOr(busy: addons.busy.contains("link")) {
-                Button("Add from GitHub…") { addons.linkShown = true }
+                Button("Add from Link…") { addons.linkShown = true }
             }
             Button("Open AddOns Folder") { addons.openFolder() }
         } footer: {
-            Text("Each addon downloads from where its author publishes it, checked against Slashplayed’s catalog. Add from GitHub installs the latest release of a repository the catalog doesn’t have.")
+            Text("Each addon downloads from where its author publishes it. Add from Link installs a CurseForge addon from its download link (tap Download on its page, then copy the link of Try Again), and updates it from CurseForge; or a GitHub release’s zip, or the latest release of a repository, as owner/repo.")
         }
     }
 }
@@ -330,7 +331,7 @@ struct AddonBrowseView: View {
                 }
             } footer: {
                 if !addons.offered.isEmpty {
-                    Text("Addons whose authors publish them on GitHub, WoWInterface, or Tukui, for \(sp_flavor_name(addons.flavor)). Addons only on CurseForge or Wago aren’t here: add those in Files.")
+                    Text("Addons whose authors publish them on GitHub, WoWInterface, or Tukui, for \(sp_flavor_name(addons.flavor)). Addons only on CurseForge aren’t here: add those with Add from Link.")
                 }
             }
         }
@@ -353,7 +354,7 @@ struct AddonBrowseView: View {
     }
 }
 
-// The pages' alerts: what went wrong, Remove's confirmation, the dependency ask, and Add from GitHub's field.
+// The pages' alerts: what went wrong, Remove's confirmation, the dependency ask, and Add from Link's field.
 private struct AddonAlerts: ViewModifier {
     @ObservedObject var addons: Addons
 
@@ -383,15 +384,15 @@ private struct AddonAlerts: ViewModifier {
                     Text("\(a.name) needs \(deps.map(\.name).formatted(.list(type: .and))), which the catalog has.")
                 }
             }
-            .alert("Add from GitHub", isPresented: $addons.linkShown) {
-                TextField("owner/repo", text: $addons.link)
+            .alert("Add from Link", isPresented: $addons.linkShown) {
+                TextField("Link, or owner/repo", text: $addons.link)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                 Button("Cancel", role: .cancel) { addons.link = "" }
                 Button("Add") { addons.addLink() }
             } message: {
-                Text("owner/repo, or its link. Its latest release is installed and kept up to date.")
+                Text("A CurseForge download link, a forgecdn.net or GitHub release .zip, or a GitHub repository (owner/repo).")
             }
     }
 

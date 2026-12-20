@@ -6,8 +6,7 @@
 // Swift only shows what these return.
 #import <UIKit/UIKit.h>
 #import "splogo.h"  // the start screen's logo (spstartscreen.swift)
-#import "spaddons.h"  // the original's catalog manager (spaddonsscreen.swift)
-#import "spdefaultaddons.h"  // the Addons page: the catalog's switches and links checked as they're added (spsettings.swift)
+#import "spaddons.h"  // the addon manager (spaddonsscreen.swift)
 
 NS_ASSUME_NONNULL_BEGIN
 

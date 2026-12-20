@@ -170,26 +170,14 @@ Slashplayed. A game's **Open in Files** in Slashplayed's Settings opens it.
 - **Leave `Data/` and `.build.info` alone.** Deleting files there makes the game quit with
   ["installation is damaged"](troubleshooting.md#your-world-of-warcraft-installation-is-damaged).
 
-**Bagnon** downloads automatically the first time you start a game, combining your bags into one
-movable, resizable window. Drag its title bar to move it toward the center, and open its settings to
-adjust scale and columns. The download includes BagBrother and the bank and configuration modules.
-It is cached for later launches, including offline; a failed download lets you play and retries on
-the next launch. Saved settings and WoW's AddOns enable/disable choices are preserved.
-
-**Settings > Games > a game > Default Addons** has two sections that work the same way: **Default**, the addons
-that download this way, and **Added**, the ones you add. Each row shows where the addon comes from and its
-status. Switch one off, or swipe left to delete it, and its folder is removed at the next start (its saved
-settings stay); **Restore Deleted** brings deleted defaults back. Questie needs **QuestieDB**, its quest database, which
-is listed right after it: keep both on. HealBot, RestedXP Guides, BetterSwingTimer,
-SpellActivationOverlay, ShieldBoard, Arcane Blast Bar, Right Click Mage Scrolls, and, for Forever, RXP Cozy Sleeping Bag (a
-RestedXP guide for the Cozy Sleeping Bag quest chain) and Combo Points on Plate start in **Added**. **Added** installs other addons from
-CurseForge: tap **Download** on the addon, then the download button (a down
-arrow, toward the bottom right). When Safari asks whether to download the `.zip`, close that popup, press
-and hold **Try Again**, and copy its link. Paste it, and tap **Add Link**. A
-forgecdn.net file link or a GitHub release's `.zip` works too. It downloads the next time you start the
-game, and the page then shows which addons it installed. The first download is kept; to update, swipe
-the link away and add the new file's link. Each top folder in the ZIP must be an addon with its own
-`.toc`.
+**Starter addons** install the first time you start each game, through the addon manager (below): Bagnon,
+Auctionator, HealBot, and RestedXP Guides for every game; Questie with **QuestieDB**, its quest database, for
+the Classic games and Forever; Layer-Swap for Classic Era, TBC Anniversary, and Forever; and for Forever,
+OneForAll, MapWise, BetterSwingTimer, Hide Quest Tracker, SpellActivationOverlay, ShieldBoard, Arcane Blast
+Bar, Right Click Mage Scrolls, Combo Points on Plate, and RXP Cozy Sleeping Bag (a RestedXP guide for the Cozy
+Sleeping Bag quest chain). Each downloads from its author's page, once. After that it's an ordinary addon in
+**Settings > Games > a game > Addons**: it updates from where it came from, and removing it means it stays
+gone. A failed download lets you play and is tried again at the next start.
 
 Forever includes **SPTouchBars**, installed automatically when you start the game. Open **WoW Settings >
 AddOns > SPTouchBars > Edit layout**, or type `/sptouch`, to choose how many circular spell buttons appear, move and resize them, and arrange
@@ -227,16 +215,22 @@ the standard bars.
   filtered to the game. Each one downloads from where its author publishes it (GitHub, WoWInterface, or
   Tukui) and is checked against the catalog before it's installed. When an addon needs another one the
   catalog has, Slashplayed offers to install both.
-- **Add from GitHub** installs the latest release of a repository that isn't in the catalog, entered as
-  `owner/repo` (`Stanzilla/AdvancedInterfaceOptions`) or its link, and updates it with each new release.
-- **Update**, **Update All**, and **Remove** work on what Slashplayed installed. With **Update
-  Automatically** on, Slashplayed updates those addons itself when it opens, at most every few hours.
+- **Add from Link** installs an addon from CurseForge: tap **Download** on the addon's page, then the
+  download button (a down arrow, toward the bottom right). When Safari asks whether to download the `.zip`,
+  close that popup, press and hold **Try Again**, and copy its link. Paste it in **Add from Link**. It then
+  updates from that CurseForge project, to the newest release for the game. A forgecdn.net `.zip` link
+  works too, but updates only when you add a newer link. A GitHub release's `.zip`, or a repository as
+  `owner/repo` (`Stanzilla/AdvancedInterfaceOptions`), installs and follows that repository's releases.
+- **Update** and **Update All** work on what Slashplayed installed. With **Update Automatically** on,
+  Slashplayed updates those addons itself when it opens, at most every few hours.
+- **Remove** (swipe left on an addon, or touch and hold it) deletes any addon's folders, one you added in
+  Files too. Its saved settings stay.
 - Addons you added in Files are listed as updated by hand. One the catalog has (matched by its folder
   names) can be updated from it: its Update replaces your copy with the catalog's.
 - **Open AddOns Folder** opens the folder in Files.
 
-Changes apply the next time the game starts. Addons only on CurseForge or Wago aren't in the catalog; add
-those under **Default Addons > Added** (above) or in Files. The two pages leave each other's addons alone. When you quit a game (Exit Game or Quit), Slashplayed opens again on its start screen, so
+Changes apply the next time the game starts. Addons only on CurseForge aren't in the catalog; add those
+with **Add from Link**. When you quit a game (Exit Game or Quit), Slashplayed opens again on its start screen, so
 you can change addons and play again without closing the app. That needs the loopback VPN on, as playing does.
 
 ## Copying game files from the Mac
@@ -277,7 +271,7 @@ A paid **Apple Developer Program** membership signs for a year, with none of tho
   know which one is installed.
   iPad uses a category sidebar; narrow windows use normal back navigation. Control instructions stay
   visible below their settings. Each game's build and where it came from, its region, its WoW account,
-  its Addons and Default Addons, Open in Files, and Reset Game Settings are under Games; the saved sign-in
+  its Addons, Open in Files, and Reset Game Settings are under Games; the saved sign-in
   and Signing (until when the app opens, and the Apple token it renews that with) are under Account.
 
 ## Updates

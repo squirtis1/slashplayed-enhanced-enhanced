@@ -11,6 +11,7 @@
 // are checked as it's inflated. Each folder is unpacked under Library/ and swapped into AddOns in one rename
 // (renamex_np's RENAME_SWAP when it's there already), so a game never sees half a folder.
 #import "spaddons.h"
+#import "spstarteraddons.h"  // sp_addons_starter
 #include <CommonCrypto/CommonDigest.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -447,9 +448,17 @@ NSArray<NSDictionary *> *sp_addons_list(NSString *game, NSString *record, NSDict
         NSMutableDictionary *row = [@{@"id": a[@"id"], @"name": a[@"name"] ?: a[@"id"], @"version": a[@"version"] ?: @"",
                                       @"source": a[@"source"] ?: @"catalog", @"folders": mine,
                                       @"needs": needs(a[@"requires"])} mutableCopy];
-        for (NSString *k in @[@"repo", @"updated", @"previous"])
+        for (NSString *k in @[@"repo", @"project", @"updated", @"previous"])
             if (a[k]) row[k] = a[k];
-        if ([a[@"source"] isEqual:@"github"]) {
+        if ([a[@"source"] isEqual:@"curseforge"]) {
+            // File ids only grow, so a newer one listed for the game is an update.
+            if ([a[@"latest"] isKindOfClass:NSString.class] && [a[@"latestFile"] isKindOfClass:NSNumber.class]) {
+                row[@"latest"] = a[@"latest"];
+                if ([a[@"latestFile"] longLongValue] > [a[@"fileId"] longLongValue]) row[@"update"] = @YES;
+            }
+        } else if ([a[@"source"] isEqual:@"link"]) {
+            // One file, pinned: a newer one is a newer link, pasted.
+        } else if ([a[@"source"] isEqual:@"github"]) {
             if ([a[@"latest"] isKindOfClass:NSString.class]) {
                 row[@"latest"] = a[@"latest"];
                 if (![a[@"latest"] isEqual:a[@"version"]]) row[@"update"] = @YES;
@@ -599,11 +608,19 @@ NSDictionary *sp_addons_github(NSString *link, NSString *flavor, NSDictionary *c
              @"file": file};
 }
 
-NSString *sp_addons_check_github(NSString *record, NSString *flavor, SPFetch fetch) {
+NSString *sp_addons_check_links(NSString *record, NSString *flavor, SPFetch fetch) {
     NSMutableArray<NSMutableDictionary *> *addons = record_read(record);
     NSMutableArray *lines = [NSMutableArray array];
     BOOL changed = NO;
     for (NSMutableDictionary *a in addons) {
+        if ([a[@"source"] isEqual:@"curseforge"] && [a[@"project"] isKindOfClass:NSString.class]) {
+            NSString *why = nil;
+            NSDictionary *e = sp_addons_curseforge(a[@"project"], flavor, fetch, &why);
+            if (!e) { [lines addObject:[NSString stringWithFormat:@"curseforge %@: %@", a[@"project"], why]]; continue; }
+            [lines addObject:[NSString stringWithFormat:@"curseforge %@ %@", a[@"project"], e[@"version"]]];
+            if (![a[@"latestFile"] isEqual:e[@"fileId"]]) { a[@"latest"] = e[@"version"]; a[@"latestFile"] = e[@"fileId"]; changed = YES; }
+            continue;
+        }
         if (![a[@"source"] isEqual:@"github"] || ![a[@"repo"] isKindOfClass:NSString.class]) continue;
         NSString *why = nil;
         NSDictionary *e = sp_addons_github(a[@"repo"], flavor, nil, fetch, &why);
@@ -612,7 +629,120 @@ NSString *sp_addons_check_github(NSString *record, NSString *flavor, SPFetch fet
         if (![a[@"latest"] isEqual:e[@"version"]]) { a[@"latest"] = e[@"version"]; changed = YES; }
     }
     if (changed) record_write(record, addons);
-    return lines.count ? [lines componentsJoinedByString:@", "] : @"no GitHub links";
+    return lines.count ? [lines componentsJoinedByString:@", "] : @"no GitHub or CurseForge links";
+}
+
+// ---- links to one file, and CurseForge (this repo's)
+
+// The title of the first of `folders` that has one, from its TOC in the zip (Folder.toc, else any TOC named
+// after the folder), without WoW's color codes.
+static NSString *zip_title(NSData *zip, NSArray<NSDictionary *> *folders) {
+    NSString *problem = nil;
+    NSArray<SPZipEntry *> *entries = zip_entries(zip, &problem);
+    for (NSDictionary *f in folders) {
+        NSString *prefix = f[@"path"], *folder = f[@"name"];
+        SPZipEntry *best = nil;
+        for (SPZipEntry *e in entries) {
+            NSString *rest = [e.name hasPrefix:prefix] ? [e.name substringFromIndex:prefix.length] : nil;
+            if (![rest hasSuffix:@".toc"] || [rest containsString:@"/"] || ![rest hasPrefix:folder]) continue;
+            if (!best || [rest caseInsensitiveCompare:[folder stringByAppendingString:@".toc"]] == NSOrderedSame) best = e;
+        }
+        NSData *data = best ? zip_data(zip, best, &problem) : nil;
+        NSString *title = data ? plain(toc_fields(data)[@"title"]) : nil;
+        if (title) return title;
+    }
+    return nil;
+}
+
+// The start of the game versions CurseForge lists a game's files under ("1.60.1" is Forever's): its
+// major.minor, from each game's TOC interface (16001, 11509, 20506, 50504; Retail's 12.x by its major alone,
+// so a new 12.y needs nothing here).
+static NSString *curseforge_version(NSString *flavor) {
+    return @{@"forever": @"1.60.", @"classic_era": @"1.15.", @"anniversary": @"2.5.", @"classic": @"5.5.", @"retail": @"12."}[flavor];
+}
+
+// A project's files, newest first, from the list curseforge.com's own pages read (no key): each with "id",
+// "fileName", "fileLength", "gameVersions", and "releaseType" (1 a release, 2 a beta). Alphas are left out.
+static NSArray<NSDictionary *> *curseforge_files(NSString *project, SPFetch fetch, NSString **problem) {
+    NSString *url = [NSString stringWithFormat:@"https://www.curseforge.com/api/v1/mods/%@/files?pageIndex=0&pageSize=50"
+                                               @"&sort=dateCreated&sortDescending=true&removeAlphas=true", project];
+    NSString *why = nil;
+    NSDictionary *list = fetch_json(fetch, url, &why);
+    if (![list isKindOfClass:NSDictionary.class] || ![list[@"data"] isKindOfClass:NSArray.class]) {
+        *problem = [why isEqual:SPCDNNotFound] ? @"CurseForge has no such project" : [NSString stringWithFormat:@"CurseForge didn’t answer (%@)", why ?: @"not a file list"];
+        return nil;
+    }
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *f in list[@"data"])
+        if ([f isKindOfClass:NSDictionary.class] && [f[@"id"] isKindOfClass:NSNumber.class] && [f[@"fileName"] isKindOfClass:NSString.class])
+            [out addObject:f];
+    return out;
+}
+
+// What to install for a CurseForge file: its download link (the website's redirect to its file servers).
+static NSDictionary *curseforge_entry(NSString *project, NSDictionary *f) {
+    NSMutableDictionary *file = [@{@"name": f[@"fileName"],
+                                   @"url": [NSString stringWithFormat:@"https://www.curseforge.com/api/v1/mods/%@/files/%@/download", project, f[@"id"]]} mutableCopy];
+    if ([f[@"fileLength"] isKindOfClass:NSNumber.class]) file[@"size"] = f[@"fileLength"];
+    return @{@"id": [@"curseforge:" stringByAppendingString:project], @"version": [f[@"fileName"] stringByDeletingPathExtension],
+             @"source": @"curseforge", @"project": project, @"fileId": f[@"id"],
+             @"home": [NSString stringWithFormat:@"https://www.curseforge.com/projects/%@", project], @"file": file};
+}
+
+NSDictionary *sp_addons_curseforge(NSString *project, NSString *flavor, SPFetch fetch, NSString **problem) {
+    NSString *prefix = curseforge_version(flavor);
+    NSArray<NSDictionary *> *files = curseforge_files(project, fetch, problem);
+    if (!files) return nil;
+    for (NSDictionary *f in files) {
+        if (![f[@"releaseType"] isEqual:@1] || ![f[@"gameVersions"] isKindOfClass:NSArray.class]) continue;
+        for (NSString *v in f[@"gameVersions"])
+            if ([v isKindOfClass:NSString.class] && prefix && [v hasPrefix:prefix]) return curseforge_entry(project, f);
+    }
+    *problem = @"none of its recent releases is for this game";
+    return nil;
+}
+
+static NSString *const link_help = @"Paste a CurseForge download link (tap Download on the addon’s page, then copy the link of Try Again), "
+                                   @"a forgecdn.net .zip, a GitHub release’s .zip, or a GitHub repository as owner/repo.";
+
+NSDictionary *sp_addons_link(NSString *link, NSString *flavor, SPFetch fetch, NSString **problem) {
+    NSURL *url = [NSURL URLWithString:[link stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
+    NSString *host = url.host.lowercaseString;
+    NSArray<NSString *> *parts = [url.path componentsSeparatedByString:@"/"];  // parts[0] is "" before the first slash
+    if (![url.scheme.lowercaseString isEqual:@"https"] || !host.length || url.user || url.password) { *problem = link_help; return nil; }
+    NSCharacterSet *notDigits = NSCharacterSet.decimalDigitCharacterSet.invertedSet;
+    BOOL (^number)(NSString *) = ^BOOL(NSString *t) { return t.length && t.length <= 12 && [t rangeOfCharacterFromSet:notDigits].location == NSNotFound; };
+    // www.curseforge.com/api/v1/mods/<project>/files/<file>/download: the project's, updated from it.
+    if (([host isEqual:@"www.curseforge.com"] || [host isEqual:@"curseforge.com"]) && parts.count == 8 && [parts[1] isEqual:@"api"] &&
+        [parts[2] isEqual:@"v1"] && [parts[3] isEqual:@"mods"] && number(parts[4]) && [parts[5] isEqual:@"files"] && number(parts[6]) &&
+        [parts[7] isEqual:@"download"]) {
+        NSString *project = parts[4];
+        NSNumber *fileId = @(parts[6].longLongValue);
+        NSString *why = nil;
+        for (NSDictionary *f in curseforge_files(project, fetch, &why) ?: @[])
+            if ([f[@"id"] isEqual:fileId]) return curseforge_entry(project, f);
+        // An older file than the list's 50: installed all the same, named by its id until it's downloaded.
+        NSDictionary *bare = @{@"id": fileId, @"fileName": [NSString stringWithFormat:@"file %@.zip", fileId]};
+        return curseforge_entry(project, bare);
+    }
+    NSString *last = url.lastPathComponent;
+    if (![last.pathExtension.lowercaseString isEqual:@"zip"]) { *problem = link_help; return nil; }
+    // A GitHub release's zip: the repository's, which then updates from its releases.
+    if ([host isEqual:@"github.com"] && parts.count == 7 && [parts[3] isEqual:@"releases"] && [parts[4] isEqual:@"download"]) {
+        NSString *repo = github_repo([NSString stringWithFormat:@"%@/%@", parts[1], parts[2]]);
+        if (!repo) { *problem = link_help; return nil; }
+        return @{@"id": [@"github:" stringByAppendingString:repo.lowercaseString], @"version": parts[5], @"source": @"github", @"repo": repo,
+                 @"home": [@"https://github.com/" stringByAppendingString:repo], @"file": @{@"name": last, @"url": url.absoluteString}};
+    }
+    // forgecdn.net/files/<thousands>/<rest>/<name>.zip: that one file.
+    if (([host isEqual:@"edge.forgecdn.net"] || [host isEqual:@"mediafilez.forgecdn.net"]) && parts.count == 5 && [parts[1] isEqual:@"files"] &&
+        number(parts[2]) && number(parts[3])) {
+        NSString *key = [NSString stringWithFormat:@"link:forgecdn/%@/%@/%@", parts[2], parts[3], last.lowercaseString];
+        return @{@"id": key, @"version": last.stringByDeletingPathExtension, @"source": @"link",
+                 @"fileId": @(parts[2].longLongValue * 1000 + parts[3].longLongValue), @"file": @{@"name": last, @"url": url.absoluteString}};
+    }
+    *problem = link_help;
+    return nil;
 }
 
 // ---- installs and removals
@@ -650,7 +780,8 @@ static NSSet<NSString *> *others_folders(NSArray<NSDictionary *> *addons, NSStri
 
 NSString *sp_addons_install(NSDictionary *entry, NSString *flavor, NSDictionary *catalog, NSString *game, NSString *record,
                             NSString *staging, SPFetch fetch, NSString **problem) {
-    NSString *name = entry[@"name"] ?: entry[@"id"];
+    // A link's entry has no name until its zip's TOC gives one (below).
+    NSString *name = entry[@"name"] ?: [entry[@"file"][@"name"] stringByDeletingPathExtension] ?: entry[@"id"];
     NSDictionary *file = entry[@"file"];
     NSURL *url = [file[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:file[@"url"]] : nil;
     if (![entry[@"id"] isKindOfClass:NSString.class] || ![url.scheme isEqual:@"https"]) {
@@ -665,8 +796,8 @@ NSString *sp_addons_install(NSDictionary *entry, NSString *flavor, NSDictionary 
     NSString *digest = sha256(zip);
     if ((size && zip.length != size.unsignedLongLongValue) || zip.length > max_zip ||
         ([file[@"sha256"] isKindOfClass:NSString.class] && ![[file[@"sha256"] lowercaseString] isEqual:digest])) {
-        *problem = [NSString stringWithFormat:@"%@’s download isn’t the file the %@ lists, so it wasn’t installed.", name,
-                                              [entry[@"source"] isEqual:@"github"] ? @"release" : @"catalog"];
+        NSString *lister = @{@"github": @"release", @"curseforge": @"CurseForge listing", @"link": @"link"}[entry[@"source"]] ?: @"catalog";
+        *problem = [NSString stringWithFormat:@"%@’s download isn’t the file the %@ lists, so it wasn’t installed.", name, lister];
         return nil;
     }
     NSArray *folders = file[@"folders"], *requires = file[@"requires"];
@@ -680,6 +811,7 @@ NSString *sp_addons_install(NSDictionary *entry, NSString *flavor, NSDictionary 
             return nil;
         }
     }
+    if (!entry[@"name"]) name = zip_title(zip, folders) ?: name;
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *op = [staging stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     // Gives up with `text`, deleting what's left in staging.
@@ -721,7 +853,14 @@ NSString *sp_addons_install(NSDictionary *entry, NSString *flavor, NSDictionary 
     NSMutableDictionary *now = [@{@"id": entry[@"id"], @"name": name, @"version": entry[@"version"] ?: @"",
                                   @"source": entry[@"source"] ?: @"catalog", @"file": file[@"name"] ?: url.lastPathComponent,
                                   @"sha256": failed.count ? @"" : digest, @"folders": names, @"requires": requires ?: @[]} mutableCopy];
-    if (entry[@"repo"]) now[@"repo"] = entry[@"repo"];
+    for (NSString *k in @[@"repo", @"project", @"fileId"])
+        if (entry[k]) now[k] = entry[k];
+    // Another record whose folders this one has all of is this addon from elsewhere (a link pasted for an addon
+    // the catalog or a starter installed, say): this one takes its place, so it isn't listed twice.
+    NSMutableArray *superseded = [NSMutableArray array];
+    for (NSMutableDictionary *other in addons)
+        if (other != was && [[NSSet setWithArray:names] isSupersetOfSet:[NSSet setWithArray:other[@"folders"]]]) [superseded addObject:other];
+    [addons removeObjectsInArray:superseded];
     if (was && ![previous isEqual:now[@"version"]]) {
         now[@"previous"] = previous ?: @"";
         now[@"updated"] = [NSISO8601DateFormatter stringFromDate:NSDate.date timeZone:NSTimeZone.systemTimeZone
@@ -775,6 +914,92 @@ NSString *sp_addons_remove(NSString *ident, NSString *game, NSString *record, NS
     [NSFileManager.defaultManager removeItemAtPath:trash error:nil];
     if (!wrote) { *problem = @"Slashplayed couldn’t update its record of this game’s addons."; return nil; }
     return [NSString stringWithFormat:@"removed %@ (%@)", ident, gone.count ? [gone componentsJoinedByString:@" "] : @"no folders left"];
+}
+
+NSString *sp_addons_remove_folders(NSArray<NSString *> *folders, NSString *game, NSString *record, NSString *staging, NSString **problem) {
+    [swap_lock() lock];
+    if (held) { [swap_lock() unlock]; *problem = @"A game started."; return nil; }
+    NSSet *owned = others_folders(record_read(record), @"");
+    NSString *trash = [staging stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSMutableArray *gone = [NSMutableArray array];
+    for (NSString *f in folders)
+        if ([f isKindOfClass:NSString.class] && folder_name_ok(f) && !ours(f) && ![owned containsObject:f] &&
+            [NSFileManager.defaultManager fileExistsAtPath:[addons_dir(game) stringByAppendingPathComponent:f]]) {
+            retire_folder(addons_dir(game), f, trash);
+            [gone addObject:f];
+        }
+    [swap_lock() unlock];
+    [NSFileManager.defaultManager removeItemAtPath:trash error:nil];
+    if (!gone.count) { *problem = @"Those folders aren’t there any more."; return nil; }
+    return [NSString stringWithFormat:@"removed %@", [gone componentsJoinedByString:@" "]];
+}
+
+// The CurseForge project and file of a curseforge.com download link, or nil.
+static NSArray<NSString *> *curseforge_ids(NSString *link) {
+    NSURL *url = [link isKindOfClass:NSString.class] ? [NSURL URLWithString:link] : nil;
+    NSArray<NSString *> *p = [url.path componentsSeparatedByString:@"/"];
+    if (![url.host.lowercaseString hasSuffix:@"curseforge.com"] || p.count != 8 || ![p[3] isEqual:@"mods"] || ![p[5] isEqual:@"files"]) return nil;
+    return @[p[4], p[6]];
+}
+
+NSArray<NSString *> *sp_addons_adopt(NSString *legacy, NSString *game, NSString *record, NSArray<NSDictionary *> *links,
+                                     NSArray<NSDictionary *> *removed, NSArray<NSDictionary *> *starter) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *dir = addons_dir(game), *suffix = [NSString stringWithFormat:@".%@.installed", game.lastPathComponent];
+    NSArray<NSString *> *present = folders_in(dir);
+    NSMutableArray<NSMutableDictionary *> *addons = record_read(record);
+    NSMutableArray<NSString *> *adopted = [NSMutableArray array];
+    for (NSString *mark in [[fm contentsOfDirectoryAtPath:legacy error:nil] sortedArrayUsingSelector:@selector(compare:)]) {
+        if (![mark hasSuffix:suffix] || mark.length <= suffix.length) continue;
+        // The older record: the zip's SHA-256, its size, then "<size>\t<path under AddOns>" per file.
+        NSString *zip = [mark substringToIndex:mark.length - suffix.length];
+        NSArray<NSString *> *lines = [[NSString stringWithContentsOfFile:[legacy stringByAppendingPathComponent:mark]
+                                                                encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"];
+        if (lines.count < 3) continue;
+        NSMutableOrderedSet<NSString *> *folders = [NSMutableOrderedSet orderedSet];
+        for (NSUInteger i = 2; i < lines.count; i++) {
+            NSArray<NSString *> *f = [lines[i] componentsSeparatedByString:@"\t"];
+            NSString *top = f.count == 2 ? [f[1] componentsSeparatedByString:@"/"][0] : nil;
+            if (top.length && [present containsObject:top]) [folders addObject:top];
+        }
+        if (!folders.count) continue;
+        NSString *sha = lines[0];
+        NSDictionary *st = nil, *link = nil;
+        for (NSDictionary *e in starter)
+            if ([[NSSet setWithArray:e[@"folders"] ?: @[]] isEqualToSet:folders.set]) st = e;
+        for (NSDictionary *l in links)
+            if ([l isKindOfClass:NSDictionary.class] && [l[@"file"] isEqual:zip]) link = l;
+        NSMutableDictionary *a = [@{@"name": st[@"name"] ?: ([link[@"label"] isKindOfClass:NSString.class] ? link[@"label"] : zip.stringByDeletingPathExtension),
+                                    @"file": zip, @"sha256": sha, @"folders": folders.array, @"requires": @[],
+                                    @"version": zip.stringByDeletingPathExtension} mutableCopy];
+        NSArray<NSString *> *cf = curseforge_ids(link[@"url"]);
+        if (st) {
+            BOOL same = [sha isEqual:st[@"file"][@"sha256"]];
+            a[@"id"] = st[@"id"]; a[@"source"] = st[@"source"];
+            for (NSString *k in @[@"project", @"repo"]) if (st[k]) a[k] = st[k];
+            if (same) a[@"version"] = st[@"version"];
+            // A CurseForge one updates from the project: an older file than the starter's pin is file 0, so the
+            // project's newest shows as an update.
+            if (st[@"fileId"]) a[@"fileId"] = same ? st[@"fileId"] : @0;
+        } else if (cf) {
+            a[@"id"] = [@"curseforge:" stringByAppendingString:cf[0]]; a[@"source"] = @"curseforge";
+            a[@"project"] = cf[0]; a[@"fileId"] = @(cf[1].longLongValue);
+        } else {
+            a[@"id"] = [@"link:" stringByAppendingString:[link[@"url"] isKindOfClass:NSString.class] ? link[@"url"] : zip];
+            a[@"source"] = @"link";
+        }
+        if (record_find(addons, a[@"id"])) continue;
+        [addons addObject:a];
+        [adopted addObject:a[@"id"]];
+    }
+    record_write(record, addons);
+    // Links removed in the older Settings whose folders it hadn't deleted yet (it did at the next start).
+    NSMutableArray *gone = [NSMutableArray array];
+    for (NSDictionary *l in removed)
+        if ([l isKindOfClass:NSDictionary.class] && [l[@"names"] isKindOfClass:NSArray.class]) [gone addObjectsFromArray:l[@"names"]];
+    NSString *problem = nil;
+    if (gone.count) sp_addons_remove_folders(gone, game, record, [legacy stringByAppendingPathComponent:@"trash"], &problem);
+    return adopted;
 }
 
 // ---- the device's: paths, the queue, and the start screen's check
@@ -845,7 +1070,7 @@ void sp_addons_refresh(NSString *flavor, void (^done)(NSString *problem)) {
         SPFetch fetch = session();
         NSString *problem = nil;
         refresh_catalog(fetch, &problem);
-        say([NSString stringWithFormat:@"%@ github: %@", flavor, sp_addons_check_github(record_path(flavor), flavor, fetch)]);
+        say([NSString stringWithFormat:@"%@ links: %@", flavor, sp_addons_check_links(record_path(flavor), flavor, fetch)]);
         dispatch_async(dispatch_get_main_queue(), ^{ done(problem); });
     });
 }
@@ -861,7 +1086,10 @@ static NSArray<NSDictionary *> *updates(NSString *flavor, NSDictionary *catalog,
         NSString *why = nil;
         NSDictionary *e = nil;
         if ([row[@"source"] isEqual:@"github"]) e = sp_addons_github(row[@"repo"], flavor, catalog, fetch, &why);
-        else
+        else if ([row[@"source"] isEqual:@"curseforge"]) {
+            e = sp_addons_curseforge(row[@"project"], flavor, fetch, &why);
+            if (!e) why = [NSString stringWithFormat:@"%@: %@.", row[@"name"], why];
+        } else
             for (NSDictionary *o in offered)
                 if ([o[@"id"] isEqual:row[@"catalog"] ?: row[@"id"]]) e = o;
         if (e) [out addObject:e];
@@ -878,10 +1106,21 @@ void sp_addons_run(NSString *flavor, NSString *action, NSString *argument, void 
         NSMutableArray<NSString *> *problems = [NSMutableArray array];
         NSMutableArray<NSDictionary *> *install = [NSMutableArray array];
         if ([action isEqual:@"remove"]) {
-            NSString *line = sp_addons_remove(argument, game_path(flavor), record_path(flavor), staging_path(), &problem);
+            // A row no record has (added in Files, or by this repo's older manager) goes by its folders.
+            NSDictionary *row = nil;
+            if (!record_find(record_read(record_path(flavor)), argument))
+                for (NSDictionary *r in sp_addons_list(game_path(flavor), record_path(flavor), catalog, flavor))
+                    if ([r[@"id"] isEqual:argument]) row = r;
+            NSString *line = row ? sp_addons_remove_folders(row[@"folders"], game_path(flavor), record_path(flavor), staging_path(), &problem)
+                                 : sp_addons_remove(argument, game_path(flavor), record_path(flavor), staging_path(), &problem);
             say([NSString stringWithFormat:@"%@: %@", flavor, line ?: problem]);
         } else if ([action isEqual:@"link"]) {
-            NSDictionary *e = sp_addons_github(argument, flavor, catalog, fetch, &problem);
+            // A link to one zip (CurseForge, forgecdn.net, a GitHub release's file); else a GitHub repository.
+            NSString *text = [argument stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            BOOL file = [text.lowercaseString hasPrefix:@"https://"] &&
+                        ([text.lowercaseString containsString:@"curseforge.com/"] || [text.lowercaseString containsString:@"forgecdn.net/"] ||
+                         [text.lowercaseString containsString:@"/releases/download/"]);
+            NSDictionary *e = file ? sp_addons_link(text, flavor, fetch, &problem) : sp_addons_github(text, flavor, catalog, fetch, &problem);
             if (e) [install addObject:e];
             else say([NSString stringWithFormat:@"%@: link: %@", flavor, problem]);
         } else if ([action isEqual:@"install"]) {
@@ -924,7 +1163,7 @@ void sp_addons_background(NSArray<NSString *> *flavors) {
         say([NSString stringWithFormat:@"check: catalog of %@, %lu addons; %lu games with addons Slashplayed installed",
                                        catalog[@"generated"], (unsigned long)[catalog[@"addons"] count], (unsigned long)games.count]);
         for (NSString *flavor in games) {
-            say([NSString stringWithFormat:@"%@ github: %@", flavor, sp_addons_check_github(record_path(flavor), flavor, fetch)]);
+            say([NSString stringWithFormat:@"%@ links: %@", flavor, sp_addons_check_links(record_path(flavor), flavor, fetch)]);
             NSMutableArray *problems = [NSMutableArray array];
             NSArray *pending = updates(flavor, catalog, fetch, nil, YES, problems);
             say([NSString stringWithFormat:@"%@: %lu with updates%@", flavor, (unsigned long)pending.count,
@@ -937,4 +1176,60 @@ void sp_addons_background(NSArray<NSString *> *flavors) {
             }
         }
     });
+}
+
+// ---- the older manager's installs, and the starter set (this repo's)
+
+static NSString *const legacy_keys[] = {@"sp_addon_links_", @"sp_addon_links_removed_", @"sp_addons_off_", @"sp_addons_deleted_",
+                                        @"sp_addons_status_", @"sp_addon_links_seeded_", @"sp_addon_links_seeded_labels_"};
+
+static NSString *starter_key(NSString *flavor) { return [@"sp_addons_starter_" stringByAppendingString:flavor]; }
+
+void sp_addons_migrate(NSArray<NSString *> *flavors) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *legacy = home(@"Library/spaddons");
+    BOOL any = [NSFileManager.defaultManager fileExistsAtPath:legacy];
+    for (NSString *f in flavors)
+        for (size_t i = 0; i < sizeof legacy_keys / sizeof *legacy_keys; i++)
+            if ([defaults objectForKey:[legacy_keys[i] stringByAppendingString:f]]) any = YES;
+    if (!any) return;
+    for (NSString *f in flavors) {
+        NSArray *links = [defaults arrayForKey:[@"sp_addon_links_" stringByAppendingString:f]] ?: @[];
+        NSArray *removed = [defaults arrayForKey:[@"sp_addon_links_removed_" stringByAppendingString:f]] ?: @[];
+        NSArray *adopted = sp_addons_adopt(legacy, game_path(f), record_path(f), links, removed, sp_addons_starter());
+        // The older manager offered every starter addon but the ones new since (`new`): those it had count as given,
+        // installed or not, so one deleted or switched off there doesn't come back.
+        NSMutableSet *offered = [NSMutableSet setWithArray:[defaults stringArrayForKey:starter_key(f)] ?: @[]];
+        for (NSDictionary *e in sp_addons_starter())
+            if ([e[@"flavors"] containsObject:f] && ![e[@"new"] boolValue]) [offered addObject:e[@"id"]];
+        [defaults setObject:[offered.allObjects sortedArrayUsingSelector:@selector(compare:)] forKey:starter_key(f)];
+        for (size_t i = 0; i < sizeof legacy_keys / sizeof *legacy_keys; i++) [defaults removeObjectForKey:[legacy_keys[i] stringByAppendingString:f]];
+        if (adopted.count) say([NSString stringWithFormat:@"%@: adopted from the older manager: %@", f, [adopted componentsJoinedByString:@" "]]);
+    }
+    // Its cached zips (QuestieDB's alone was 86 MB) and records: nothing reads them now.
+    [NSFileManager.defaultManager removeItemAtPath:legacy error:nil];
+    say(@"the older addon manager's cache and settings deleted");
+}
+
+void sp_addons_starter_place(NSString *flavor, void (^pump)(double)) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(addons_queue(), ^{
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSMutableSet *offered = [NSMutableSet setWithArray:[defaults stringArrayForKey:starter_key(flavor)] ?: @[]];
+        SPFetch fetch = nil;
+        for (NSDictionary *e in sp_addons_starter()) {
+            if (![e[@"flavors"] containsObject:flavor] || [offered containsObject:e[@"id"]]) continue;
+            if (record_find(record_read(record_path(flavor)), e[@"id"])) { [offered addObject:e[@"id"]]; continue; }
+            fetch = fetch ?: session();
+            NSString *why = nil;
+            // No catalog: each starter is pinned to its SHA-256 and was checked for its games when it was pinned.
+            NSString *line = sp_addons_install(e, flavor, nil, game_path(flavor), record_path(flavor), staging_path(), fetch, &why);
+            say([NSString stringWithFormat:@"%@: starter: %@", flavor, line ?: [why stringByAppendingString:@" (trying again next start)"]]);
+            if (line) [offered addObject:e[@"id"]];
+        }
+        [defaults setObject:[offered.allObjects sortedArrayUsingSelector:@selector(compare:)] forKey:starter_key(flavor)];
+        dispatch_semaphore_signal(done);
+    });
+    // The launch watchdog counts this wait too: the run loop keeps going while the queue works.
+    while (dispatch_semaphore_wait(done, DISPATCH_TIME_NOW)) pump(0.1);
 }

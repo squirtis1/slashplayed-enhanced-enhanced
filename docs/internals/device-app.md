@@ -325,40 +325,6 @@ touch bundled addon files and artwork, leaving layouts in WoW's saved variables 
 enable/disable choice alone. A changed addon reaches a device with the rebuild the companion's resources
 digest asks for (`ClientBuild`).
 
-**Default Addons** (this repo's, `spdefaultaddons.m`, tested in the companion's `AddonDownloadTests`; its
-page is `DefaultAddonsView` in `spsettings.swift`) sits beside the catalog manager below, and the two leave
-each other's folders alone: the catalog manager touches only folders its record owns, and its list of
-Slashplayed's own folders includes SPTouchBars. Each addon is downloaded from its publisher, never
-redistributed in the app.
-
-Bagnon is downloaded separately from its publisher on the first game launch (`sp_default_addons_place` in
-`spdefaultaddons.m`), rather than redistributed in the app. CurseForge file 10214741 (12.1.18) supports all five
-flavors. Its URL and SHA-256 are pinned together in the installer. The ZIP is cached in
-`Library/spaddons/`, checked before each use, and unpacked into the selected game's `Interface/AddOns/`,
-including BagBrother, Bagnon, Bagnon_Bank, Bagnon_Config, and Bagnon_GuildBank. A cached package repairs
-missing or changed files offline without rewriting identical files or touching WTF or addon enablement.
-ZIP paths, sizes, CRCs, and the required TOCs are checked before files are installed. Download failures
-are logged, let the game start, and retry next launch. `AddonDownloadTests` uses made-up packages to
-check caching, repair, saved settings, and rejected archives.
-
-The pinned list is a catalog (`sp_addon_catalog`): Settings > Games > a game > Default Addons lists it as Default,
-each entry with a switch (`sp_addons_off_<flavor>`) and swipe to delete (`sp_addons_deleted_<flavor>`,
-hidden and off until restored), and its last status (`sp_addons_status_<flavor>`); an entry off either way is skipped, and what its package
-installed (its `.installed` record says what) is removed once. Its Added section takes links
-(`sp_addon_links_<flavor>`, each with its own `enabled` switch): a curseforge.com download-page link (`/api/v1/mods/<id>/files/<id>/download`,
-the website's redirect to its file servers, not the keyed developer API), a forgecdn.net file, or a GitHub
-release's `.zip` (`sp_addon_link_url`). On the next start `place_addons` (launcher.m) fetches each new link,
-reads its top folders from the ZIP (each must hold its own TOC; loose files beside them are skipped, and
-the app's own addons can't be named), pins it to that SHA-256 and those folders, and installs it through
-the same installer, writing a status back for Settings. A link installing a catalog entry's folders
-replaces it. Removing a link queues its folders in `sp_addon_links_removed_<flavor>` for the next start.
-
-Entries marked `added` are seeded into Added once per label (`sp_addon_links_seed`), each as a link that
-carries its own copy of the pin. A pin update in the catalog would never reach those copies, so each updated entry
-lists its earlier pins under `was`. At every start, a link whose URL is an earlier pin takes the current URL, SHA-256, folders,
-and file name, and keeps its label and switch. The earlier pins' caches, and this game's records of them,
-are deleted before the catalog is placed. The new package installs over the same folders.
-
 **Addons people install** (`spaddons.m`, Foundation only and tested in the companion's `AddonsTests`; its
 Settings pages are `spaddonsscreen.swift`). There's no key and no partner: the catalog,
 [paulstraw/slashplayed-addons](https://github.com/paulstraw/slashplayed-addons), is a JSON index rebuilt
@@ -371,8 +337,39 @@ for the game. The zip reader is our own over zlib: it refuses absolute paths, `.
 zip64, encryption, and other compression methods, and checks each entry's size and CRC. Each folder is
 unpacked under `Library/spaddons-staging/` and swapped into `AddOns/` in one `renamex_np(RENAME_SWAP)`.
 `Library/spaddons-<flavor>.json` records what Slashplayed installed (id, version, source, file, SHA-256,
-folders, requirements); only those folders are ever updated or removed, never SPMovie, SPHover, or
-SPKeyboard, and a folder added by hand only when the person taps Update on a catalog addon that has it.
+folders, requirements); only those folders are ever updated, never SPMovie, SPHover, SPKeyboard, or
+SPTouchBars, and a folder added by hand only when the person taps Update on a catalog addon that has it.
 Every operation runs on one serial queue. The start screen starts a check in the background (at most every
 3 hours: the catalog, GitHub links' latest releases, and with Update Automatically on, the updates),
 and once a game is picked `sp_addons_hold` stops any swap, since the game reads `AddOns/` from then on.
+
+This repo's additions to it (the rest of `spaddons.m`, also in `AddonsTests`):
+
+- **Links to one zip** (`sp_addons_link`, Add from Link, which still takes `owner/repo`): a curseforge.com
+  download link (`/api/v1/mods/<project>/files/<file>/download`, the website's redirect to its file servers,
+  not the keyed developer API) is recorded as `curseforge` with its project and file id; a forgecdn.net file
+  is `link`, pinned to that file; a GitHub release's zip is the repository's `github` entry. With no SHA-256
+  to check, the zip's TOCs must fit the game's Interface range, as a GitHub file's must, and its name is
+  its TOC's Title.
+- **CurseForge updates** (`sp_addons_curseforge`): the project's files list, as curseforge.com's own pages
+  read it (`/api/v1/mods/<project>/files`, newest first, alphas left out); the newest release whose game
+  versions start with the game's (`1.60.` Forever, `1.15.` Classic Era, `2.5.` TBC Anniversary, `5.5.` MoP
+  Classic, `12.` Retail). `sp_addons_check_links` keeps it as the record's `latest` and `latestFile`; file
+  ids only grow, so a larger one is an update. The size checked is the list's `fileLength`.
+- **Remove for any row**: one no record owns (added in Files, say) goes by its folders
+  (`sp_addons_remove_folders`), never Slashplayed's own or a recorded one's. An install whose folders
+  include all of another record's replaces that record, so a link pasted for a starter or catalog addon
+  isn't listed twice.
+- **The starter set** (`spstarteraddons.m`): each entry pinned by URL and SHA-256, with its source
+  (`curseforge` with project and file id, `github`, or `link` when the project isn't known), the folders it
+  installs, and its games. `sp_addons_starter_place` installs, before `sp_addons_hold`, each one the game
+  hasn't been offered (`sp_addons_starter_<flavor>`) and marks it on success. A removed one isn't offered
+  again; a failed one is tried at the next start.
+- **The older manager's installs** (`sp_addons_migrate`, once, at launch): this repo once had its own
+  manager, which cached zips in `Library/spaddons/` with a `<zip>.<game folder>.installed` record (the zip's
+  SHA-256, its size, then a size and path per file) and kept its switches and links in user defaults
+  (`sp_addon_links_<flavor>` and others). `sp_addons_adopt` records each package whose folders are still
+  there, named after the starter with the same folders (an older file than the pin is file 0, so the
+  project's newest shows as an update) or the link it came from; the folders of links removed and not yet
+  deleted go. The starters it offered count as offered, all but those marked `new`. Then the cache (about
+  half a gigabyte with Forever's) and the defaults are deleted.
