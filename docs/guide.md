@@ -66,8 +66,9 @@ settings that apply to all of them:
 
 ### Chat
 
-**Settings > Controls > Chat** saves your own entries for the chat bar's quick row (the **Chat** button
-opens the bar). They show first, after the channels. One starting with `/` runs as soon as you tap it,
+**Settings > Controls > Chat** saves your own entries for chat's quick buttons, in the bar above the
+on-screen keyboard while you type in chat (the **Chat** button opens chat with it). They show first,
+after the channels. One starting with `/` runs as soon as you tap it,
 like `/sit` or `/cast Hearthstone`; anything else is added to the line, so you can point it at a channel
 first. Swipe left to delete one, or touch and hold, then drag, to reorder. Up to 50, each up to a chat
 line's 255 characters.

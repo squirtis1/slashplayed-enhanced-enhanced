@@ -141,6 +141,12 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Changed
 
+- **Chat** now opens the game's own chat box with the on-screen keyboard, and the quick buttons
+  (channels, /commands, and phrases) sit in a row above the keys, which you can swipe sideways. The
+  separate chat bar at the top of the screen is gone, and so is the brief keyboard flash and zoom it
+  caused when you sent a line. **Paste** and **Clear** are above the keys for any text box.
+- On an iPhone, typing in chat no longer magnifies the game: it slides up so the chat box sits just
+  above the keyboard, at its usual size. Other text boxes still zoom.
 - Addons updated to their latest releases: Bagnon 12.1.18, Auctionator 360, Questie 12.21.0 with
   QuestieDB 1.1.15, HealBot 26.12.18, RestedXP Guides 4.11.44, OneForAll 6.18.0, Layer-Swap 1.14.86,
   SpellActivationOverlay 3.2.3, and BetterSwingTimer 0.1.31.
@@ -180,8 +186,6 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Fixed
 
-- Sending a line from the Chat bar no longer flashes the iPhone keyboard up and zooms the game
-  onto the chat box for a moment.
 - A crash in the middle of play, when a setting changed in the background while the on-screen
   controls were showing, no longer happens.
 - On an iPhone, putting a finger down to look around or tap after running on the joystick no longer

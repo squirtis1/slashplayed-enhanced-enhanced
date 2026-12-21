@@ -110,7 +110,7 @@ static void sp_hover_frame(const uint8_t *rows, CGFloat height) {
             sp_hover_focus_reset();
             if (!sp_hover_testing) sp_hover_set_rects(NULL, 0);
 #if !TARGET_OS_VISION
-            sp_keyboard_focus(NO, CGRectNull);
+            sp_keyboard_focus(NO, CGRectNull, NO);
 #endif
             sp_hover_crop(NO, height);
             sp_stub_log("hover: strip gone");
@@ -137,7 +137,8 @@ static void sp_hover_frame(const uint8_t *rows, CGFloat height) {
         if (len == sp_hover_focus_len && !memcmp(sp_hover_focus_bytes, sp_hover_focus_asm.data, len)) return;
         sp_hover_focus_len = len;
         memcpy(sp_hover_focus_bytes, sp_hover_focus_asm.data, len);
-        sp_keyboard_focus(YES, n ? CGRectMake(rects[0].x, rects[0].y, rects[0].w, rects[0].h) : CGRectNull);
+        sp_keyboard_focus(YES, n ? CGRectMake(rects[0].x, rects[0].y, rects[0].w, rects[0].h) : CGRectNull,
+                          sph_keyboard_chat(&sp_hover_focus_asm, n));
         return;
     }
 #endif

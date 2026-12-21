@@ -64,8 +64,8 @@ private let keyboardSizeRange = 22.0...152.0  // 29% to 200%: down to half the d
 // Match Button Size removes it again.
 private let wheelSizeKey = "sp_wheel_size"
 // spevent.m multiplies a finger's mouselook drag by this; 2 (double the original speed) when unset.
-// The chat bar's own quick picks (spchat.m reads them when it's built): a /command runs on a tap, a phrase joins the
-// line. WoW's chat line holds 255 characters.
+// The person's own chat quick buttons, over the on-screen keyboard's keys for chat's box (spchat.m reads them each
+// time it comes up): a /command runs on a tap, a phrase joins the line. WoW's chat line holds 255 characters.
 private let chatCustomKey = "sp_chat_custom"
 private let chatCustomMax = 50, chatEntryMax = 255
 private let lookSpeedKey = "sp_look_speed"
@@ -881,7 +881,7 @@ struct SettingsView: View {
         }
     }
 
-    // Chat: the person's own entries for the chat bar's quick row, saved in order (sp_chat_custom).
+    // Chat: the person's own entries for chat's quick buttons, saved in order (sp_chat_custom).
     @ViewBuilder private var chat: some View {
         Section {
             if settings.now.chatCustom.isEmpty { Text("No saved entries yet").foregroundStyle(.secondary) }
@@ -907,7 +907,7 @@ struct SettingsView: View {
         } header: {
             Text("Saved Entries")
         } footer: {
-            Text("Your entries show first in the chat bar’s quick row, after the channels. One starting with / runs as soon as it’s tapped, like /sit or /cast Hearthstone; anything else is added to the line, so you can point it at a channel first. Swipe left to delete; touch and hold, then drag, to reorder.")
+            Text("Your entries show first in chat’s quick buttons, above the keyboard’s keys, after the channels. One starting with / runs as soon as it’s tapped, like /sit or /cast Hearthstone; anything else is added to the line, so you can point it at a channel first. Swipe left to delete; touch and hold, then drag, to reorder.")
         }
     }
 
@@ -957,7 +957,7 @@ struct SettingsView: View {
                 Text("R: hold it while tapping or dragging with a finger or Apple Pencil to right-click. The right button stays held until that touch lifts, even if you release R first.")
                 Text("Ctrl, Shift, Alt, Tab, and Space: hold to press the key, as on a keyboard, while using a finger, Apple Pencil, R, or another button. Tab does whatever Tab is bound to.")
                 Text("ESC presses Esc: it closes windows and clears your target first, then opens the game menu. Layout opens the touch-bar layout editor (/sptouch, Forever only).")
-                Text("Chat opens the on-screen keyboard: Chat sends a message or /command, Type types into the game text box you tapped first, Paste pastes the clipboard into it, and Clear empties that box. The row underneath points the line at a channel (/p, /g, and more), runs common commands like /sit at once, and adds phrases like gg to the line.")
+                Text("Chat opens the game’s chat box with the on-screen keyboard. The bar above the keys has Paste and Clear for any text box, and for chat a row of quick buttons: a channel (/p, /g, and more) goes at the front of the line, a command like /sit runs at once, and a phrase like gg is added to the line.")
                 Text("Scroll Wheel: drag a finger up on it to scroll up, down to scroll down, like a mouse wheel. Scrolls go where you last tapped: the camera zooms when that was the world, and a map addon's map zooms when it was the map. Camera zoom is also a slider under the minimap, from the touch-bar layout editor (Forever).")
             }
         }

@@ -217,7 +217,10 @@ and scroll events and `NSTextInputClient`), with no event taps. `spevent.m`:
   buffer's first character, since the box may hold text from before the buffer: UIKit stops a held
   Delete's repeat once the caret is at the beginning. A full `UITextInput` gets the keyboard's mic key; the app itself
   never asks for the microphone. On an iPhone the input view's transform magnifies the box (2x, or less
-  to fit its width) above the keyboard, and UIKit maps touches through it. The menu's Keyboard brings the
+  to fit its width) above the keyboard, and UIKit maps touches through it. Chat's box only slides up, at
+  1x: SPKeyboard sets the top bit of its focus byte for a chat frame's box (`sph_keyboard_chat`), and the
+  bar over the keys then adds chat's quick buttons (channels, commands, phrases; `spchat.m`) between its
+  Paste, Clear, and Done. The menu's Keyboard brings the
   keyboard up for the focused box, presses Return when none has focus (opening chat), and with no strip
   (the login and character screens, where addons don't run) brings it up at the hold. Since the menu is
   out of sight there and a tap on a box brings nothing up (GitHub issue #158, an authenticator's code),
@@ -481,8 +484,10 @@ resize), and an old layer is removed when the client sets a new one. Display or 
 
 **On-screen controls** (iPhone and iPad), all owning their own UIKit touches outside the game's mouse and
 finger-chord path, and moved by `SPMoveHold` (`spthumb.m`) unless Settings > Controls > Lock Controls is on.
-The original's touch edit menu and on-screen keyboard (above) work beside them; the Chat bar (`spchat.m`)
-is a separate composer with its own text field.
+The original's touch edit menu and on-screen keyboard (above) work beside them. The Chat key presses
+Return to open the game's chat box (Escape first if another box has focus), and the keyboard follows its
+focus with chat's quick buttons; with no SPKeyboard strip it brings the keyboard up itself. It replaced a
+composer with its own text field, whose Enter-type-Enter send set off the keyboard and the zoom.
 
 - **On-screen keys (iPhone and iPad).** `spkeys.m`, included by `spevent.m`, supplies optional Ctrl,
   Shift, Alt, and Space controls. Settings > Controls > Buttons toggles each independently, all off by

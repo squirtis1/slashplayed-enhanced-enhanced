@@ -6,7 +6,9 @@
 -- format, which this shares but for the frame's second byte, 'K' rather than 'W', and a message of at
 -- most one rect, the focused box's (none when no box has focus), then with a box focused, a count of the
 -- UI's SetFocus calls on edit boxes: choosing Say again with chat already open focuses the same box, and
--- the new count is what tells the shim to bring back a keyboard closed with Done.
+-- the new count is what tells the shim to bring back a keyboard closed with Done. The count runs to 127:
+-- the byte's top bit says the box is a chat frame's, so the keyboard shows the chat quick buttons over its
+-- keys for it (and, on an iPhone, slides the game up to it without magnifying it).
 --
 -- Last, every message ends with a count of presses of SPTouchBars' buttons (SPKeyboard_Press, below): a
 -- change is the shim's sign to tap the Taptic Engine, as it does for its own on-screen keys. Only a count,
@@ -61,7 +63,7 @@ local sample = ChatFrame1EditBox or (ChatFrame1 and ChatFrame1.editBox)
 local editBoxMethods = sample and getmetatable(sample)
 editBoxMethods = editBoxMethods and editBoxMethods.__index
 if type(editBoxMethods) == "table" and editBoxMethods.SetFocus then
-    hooksecurefunc(editBoxMethods, "SetFocus", function() focusCalls = (focusCalls + 1) % 256 end)
+    hooksecurefunc(editBoxMethods, "SetFocus", function() focusCalls = (focusCalls + 1) % 128 end)
 end
 
 -- SPTouchBars calls this as one of its buttons goes down. A global, so the two addons need no other tie:
@@ -69,6 +71,14 @@ end
 local presses = 0
 function SPKeyboard_Press()
     presses = (presses + 1) % 256
+end
+
+-- A chat frame's box: the one chat is typed in (ChatFrame1EditBox, ChatFrame2EditBox, ...), or whichever
+-- ChatEdit_GetActiveWindow names on a client that has it.
+local function isChat(f)
+    local name = f.GetName and f:GetName()
+    if type(name) == "string" and name:match("^ChatFrame%d+EditBox$") then return true end
+    return ChatEdit_GetActiveWindow ~= nil and ChatEdit_GetActiveWindow() == f
 end
 
 local function quantize(v)
@@ -91,7 +101,8 @@ local function scan()
     local x, y = quantize(l / sw), quantize(b / sh)
     local qw, qh = quantize((r - l) / sw), quantize((t - b) / sh)
     return string.char(0, 1, floor(x / 16), x % 16 * 16 + floor(y / 256), y % 256,
-                       floor(qw / 16), qw % 16 * 16 + floor(qh / 256), qh % 256, focusCalls, presses)
+                       floor(qw / 16), qw % 16 * 16 + floor(qh / 256), qh % 256,
+                       focusCalls + (isChat(f) and 128 or 0), presses)
 end
 
 -- ---- sending (as SPHover.lua's)

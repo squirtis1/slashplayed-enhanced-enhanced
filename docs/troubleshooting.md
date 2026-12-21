@@ -670,7 +670,14 @@ On an iPad or iPhone with no hardware keyboard connected, the on-screen keyboard
 the game's text boxes takes focus: tap chat's speech bubble and choose **Say** (or another channel), or
 open any box the game puts up. It goes away when the box closes, such as when Return sends a chat line,
 and **Done** above it closes it any time. On an iPhone the game zooms onto the box while you type and
-goes back when the keyboard closes; taps land on what you see. The keyboard's microphone key dictates.
+goes back when the keyboard closes; taps land on what you see. Chat's box isn't magnified: the game
+slides up so it sits just above the keyboard. The keyboard's microphone key dictates.
+
+The bar above the keys has **Paste**, which pastes the clipboard into the box, and **Clear**, which empties
+it (handy for a long import code). For chat's box it also has a row of quick buttons, which you can swipe
+sideways: a channel (**/p Party**, **/g Guild**, and more) puts that channel at the front of your line, a
+command like **/sit** runs at once, and a phrase like **gg** is added to the line. The **Chat** button
+opens chat with this keyboard.
 
 To open chat without the speech bubble, or to bring the keyboard back after **Done**, hold two fingers
 still on the game for a moment and lift them, then tap **Keyboard** in the menu that opens. With no box

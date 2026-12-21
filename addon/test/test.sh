@@ -1,8 +1,8 @@
 #!/bin/sh
 # Tests of the addons. SPHover's pixel strip: the addon runs against a mock WoW API, and the shim's
 # decoder (shims/appkit/sphoverstrip.h) has to get back the rects the mock UI should produce. SPKeyboard's
-# strip, the same way: the focused box's rect once a box has focus, a new message when it's focused again, and its count
-# of SPTouchBars' presses. SPMovie:
+# strip, the same way: the focused box's rect once a box has focus, a new message when it's focused again, whether
+# it's a chat frame's, and its count of SPTouchBars' presses. SPMovie:
 # a tap on a mock MovieFrame has to open its close dialog (spmovie.lua).
 # Needs cc and lua ($LUA if set). The addon is written for WoW's Lua 5.1: Homebrew's lua is 5.4, and CI
 # (on Linux; nothing here is Mac-only) sets LUA=lua5.1, so both are covered. -lm for decode.c's fabsf,
@@ -17,9 +17,9 @@ cc -O1 -Wall -o "$OUT/decode" decode.c -lm
 "${LUA:-lua}" mockwow.lua ../SPHover/SPHover.lua 30 > "$OUT/frames.txt"
 "$OUT/decode" < "$OUT/frames.txt"
 "${LUA:-lua}" mockwow.lua ../SPKeyboard/SPKeyboard.lua 10 focus > "$OUT/focus.txt"
-"$OUT/decode" K 3 < "$OUT/focus.txt"
+"$OUT/decode" K 3 - 1 < "$OUT/focus.txt"
 # SPTouchBars' presses, counted in SPKeyboard's message: two presses, each a message of its own.
 "${LUA:-lua}" mockwow.lua ../SPKeyboard/SPKeyboard.lua 10 press > "$OUT/press.txt"
-"$OUT/decode" K 5 2 < "$OUT/press.txt"
+"$OUT/decode" K 5 2 0 < "$OUT/press.txt"
 "${LUA:-lua}" spmovie.lua ../SPMovie/SPMovie.lua
 "${LUA:-lua}" sptouchbars.lua ../SPTouchBars/SPTouchBars.lua

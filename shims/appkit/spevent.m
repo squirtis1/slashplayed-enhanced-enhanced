@@ -759,7 +759,8 @@ static void sp_pointer_lock_update(void) {
 #if !TARGET_OS_VISION
 // spkeyboard.m: the on-screen keyboard, for the focused box or the edit menu's Keyboard.
 static void sp_keyboard_menu(CGPoint at);
-static void sp_keyboard_focus(BOOL known, CGRect box);  // sphover.m: from the SPKeyboard addon's strip
+static void sp_keyboard_focus(BOOL known, CGRect box, BOOL chat);  // sphover.m: from the SPKeyboard addon's strip
+static void sp_keyboard_chat(void);  // the Chat key: the game's chat box, and the keyboard with chat's quick buttons
 static BOOL sp_keyboard_up(void);
 static void sp_keyboard_forget(void);
 static void sp_keyboard_touched(CGPoint at);  // UIKit, in this view
@@ -950,8 +951,9 @@ static double sp_chord_window(void) {
         [[SPKeyboardButton alloc] initWithName:@"menu" label:@"ESC" tapping:@[@0x29] position:CGPointMake(0.46, 0)],
         [[SPKeyboardButton alloc] initWithName:@"layout" label:@"Layout" tapping:@[@0xE0, @0xE1, @0xE2, @0x45]
                                       position:CGPointMake(0.54, 0)],
-        // The on-screen keyboard's composer (spchat.m): chat, typing into a focused box, or paste.
-        [[SPKeyboardButton alloc] initWithName:@"chat" label:@"Chat" action:^{ if (weakSelf) sp_chat_open(weakSelf); }
+        // Chat: opens the game's chat box, and the on-screen keyboard comes up for it with chat's quick
+        // buttons over its keys (spkeyboard.m's sp_keyboard_chat).
+        [[SPKeyboardButton alloc] initWithName:@"chat" label:@"Chat" action:^{ if (weakSelf) sp_keyboard_chat(); }
                                       position:CGPointMake(0.62, 0)],
         // The scroll wheel (spwheel.m): drag up or down for mouse-wheel notches at the pointer. Left edge,
         // midway up, clear of the joystick below it. Starts hidden, like the held keys.
