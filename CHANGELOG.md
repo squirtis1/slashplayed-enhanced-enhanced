@@ -180,6 +180,8 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Fixed
 
+- Sending a line from the Chat bar no longer flashes the iPhone keyboard up and zooms the game
+  onto the chat box for a moment.
 - A crash in the middle of play, when a setting changed in the background while the on-screen
   controls were showing, no longer happens.
 - On an iPhone, putting a finger down to look around or tap after running on the joystick no longer

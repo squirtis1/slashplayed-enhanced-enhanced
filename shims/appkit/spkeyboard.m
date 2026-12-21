@@ -834,6 +834,10 @@ static void sp_keyboard_focus(BOOL known, CGRect box) {
     sp_keyboard_say([NSString stringWithFormat:@"a box has focus at %.0f,%.0f %.0fx%.0f", r.origin.x, r.origin.y,
                      r.size.width, r.size.height]);
     if (GCKeyboard.coalescedKeyboard || sp_window.rootViewController.presentedViewController) return;
+    if (CFAbsoluteTimeGetCurrent() < sp_chat_quiet_until) {  // our Chat bar sending a line (spchat.m)
+        sp_keyboard_say(@"not shown: the Chat bar is sending");
+        return;
+    }
     sp_keyboard_open(r);
 }
 #endif

@@ -46,12 +46,24 @@ static void sp_chat_type(NSString *text) {
 
 static void sp_chat_tap(unsigned usage) { sp_touch_key(usage, YES); sp_touch_key(usage, NO); }
 
+// Until this time, the game's chat box gaining focus is our own Enter, not the player's: the on-screen
+// keyboard (spkeyboard.m's sp_keyboard_focus, #included after this file) stays down for it. Without this,
+// the box focused for the moment between the two Enters brought the system keyboard up and, on an iPhone,
+// zoomed the game onto the chat box, then dropped both again as the line went out.
+static CFAbsoluteTime sp_chat_quiet_until;
+
 // Chat: Enter, the text, Enter. delay gives the game a moment to open and focus its chat box before the
-// text arrives (0 runs at once, for the tests).
+// text arrives (0 runs at once, for the tests). The quiet lasts a second past the last Enter, long enough
+// for the SPKeyboard addon's strip to report the box's focus lost.
 static void sp_chat_send(NSString *text, NSTimeInterval delay) {
     if (!text.length) return;
+    sp_chat_quiet_until = CFAbsoluteTimeGetCurrent() + MAX(delay, 0) + 1;
     sp_chat_tap(0x28);
-    void (^rest)(void) = ^{ sp_chat_type(text); sp_chat_tap(0x28); };
+    void (^rest)(void) = ^{
+        sp_chat_type(text);
+        sp_chat_tap(0x28);
+        sp_chat_quiet_until = CFAbsoluteTimeGetCurrent() + 1;
+    };
     if (delay <= 0) rest();
     else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), rest);
 }
