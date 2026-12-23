@@ -77,3 +77,10 @@ static int sph_feed(sph_assembler *a, const uint8_t frame[SPH_FRAME_BYTES], sph_
 static int sph_keyboard_presses(const sph_assembler *a, int n) {
     return a->data[2 + n * 7];
 }
+
+// Whether SPKeyboard's focused box is a chat frame's: the top bit of its focus count byte (the count itself
+// runs to 127). 0 with no box focused, and from an addon older than the bit, whose counts stayed under 128
+// only by chance: the worst a wrong 1 does is show the chat quick buttons for another box.
+static int sph_keyboard_chat(const sph_assembler *a, int n) {
+    return n && (a->data[2 + 6] & 0x80) != 0;
+}

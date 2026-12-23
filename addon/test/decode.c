@@ -1,10 +1,12 @@
 // Reads mockwow.lua's output on stdin, decodes the strip frames with the shim's decoder and checks
 // the last message's rects against the expected ones. Exit 0 if it decodes and matches. argv[1]: the
 // frames' kind, W (SPHover's, the default) or K (SPKeyboard's); a frame of another kind fails. argv[2]:
-// how many messages there must be, if given. argv[3]: SPKeyboard's press count in the last message, if given.
+// how many messages there must be, if given. argv[3]: SPKeyboard's press count in the last message, if given
+// and not "-". argv[4]: whether its focused box is a chat frame's (sph_keyboard_chat), 1 or 0, if given.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "../../shims/appkit/sphoverstrip.h"
 
 int main(int argc, char **argv) {
@@ -17,7 +19,7 @@ int main(int argc, char **argv) {
     static sph_assembler a;
     sph_reset(&a);
     static sph_rect got[SPH_MAX_RECTS];
-    int got_n = -1, frames = 0, valid = 0, messages = 0, presses = -1;
+    int got_n = -1, frames = 0, valid = 0, messages = 0, presses = -1, chat = -1;
     char line[SPH_BLOCKS + 8];
     while (fgets(line, sizeof line, stdin)) {
         uint8_t rgb[SPH_BLOCKS], frame[SPH_FRAME_BYTES];
@@ -35,7 +37,9 @@ int main(int argc, char **argv) {
             got_n = n;
             messages++;
             presses = sph_keyboard_presses(&a, n);
-            printf("message after %d frames: %d rects in %d chunks, press count %d\n", frames, n, a.count, presses);
+            chat = sph_keyboard_chat(&a, n);
+            printf("message after %d frames: %d rects in %d chunks, press count %d, chat %d\n", frames, n, a.count,
+                   presses, chat);
         }
     }
     printf("%d frames, %d valid\n", frames, valid);
@@ -59,8 +63,12 @@ int main(int argc, char **argv) {
         printf("FAIL: %d messages, expected %s\n", messages, argv[2]);
         return 1;
     }
-    if (argc > 3 && presses != atoi(argv[3])) {
+    if (argc > 3 && strcmp(argv[3], "-") && presses != atoi(argv[3])) {
         printf("FAIL: press count %d, expected %s\n", presses, argv[3]);
+        return 1;
+    }
+    if (argc > 4 && chat != atoi(argv[4])) {
+        printf("FAIL: chat %d, expected %s\n", chat, argv[4]);
         return 1;
     }
     printf("ok: %d rects match\n", want_n);

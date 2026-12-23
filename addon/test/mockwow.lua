@@ -122,6 +122,9 @@ if focusMode then
     -- A box scaled down, so its rect has to come out times its effective scale.
     editBox.scale = 0.5
     ChatFrame1EditBox = editBox
+    -- Named as chat's box in the focus run, so the message marks it as chat's; unnamed in the press run, so
+    -- it doesn't.
+    if not pressMode then function editBox:GetName() return "ChatFrame1EditBox" end end
     expected = { { 250, 200, 100, 10 } }
 end
 

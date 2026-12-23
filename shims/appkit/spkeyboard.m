@@ -182,6 +182,13 @@ static CGRect sp_kb_target;        // what's typed in: the focused box, or (no s
                                    // UIKit, in the host (untransformed)
 static CGRect sp_kb_frame;         // the keyboard's last frame, in the host's window; empty when hidden
 static BOOL sp_kb_rotating;
+// The focused box is chat's (the SPKeyboard addon says so, or the Chat key opened it with no addon strip to
+// say): the bar shows chat's quick buttons, and on an iPhone the game slides up to the box at its own size
+// rather than magnified. Chat's box sits at the bottom, so the zoom put it, a line of text, across the
+// whole space above the keyboard: players found that worse than reading chat at its usual size.
+static BOOL sp_kb_chat;
+static BOOL sp_kb_focus_known;            // the SPKeyboard strip is showing: in game, with the UI on
+static CGRect sp_kb_focus = {{INFINITY, INFINITY}, {0, 0}};  // the focused box, UIKit; CGRectNull for none
 
 static CGFloat sp_kb_zoom_scale(void) {
     static CGFloat s;
@@ -194,7 +201,7 @@ static BOOL sp_kb_zooms(void) {
 }
 
 // Scale s about the target's center P, as much as SP_KEYBOARD_ZOOM (2) but no more than fits the box's
-// width across. P lands across where it was if it can; down, a box's bottom lands just above the
+// width across, and 1 for chat's box (sp_kb_chat), which then only moves up. P lands across where it was if it can; down, a box's bottom lands just above the
 // keyboard, so the chat lines over the box stay in view, and the menu's point 60% down the space above
 // it. Each is clamped so the magnified game still fills the window from the left edge to the right and
 // from the top to the keyboard: no edge of it shows (a box at the very bottom sits on the keyboard).
@@ -204,7 +211,7 @@ static CGAffineTransform sp_kb_zoom_transform(void) {
     CGFloat above = CGRectIsEmpty(sp_kb_frame) ? b.height : MIN(b.height, CGRectGetMinY(sp_kb_frame));
     if (!sp_kb_zooms() || above >= b.height || above <= 0 || b.width <= 0) return CGAffineTransformIdentity;
     CGRect r = sp_kb_target;
-    CGFloat s = MAX(1, MIN(sp_kb_zoom_scale(), b.width * 0.95 / MAX(r.size.width, 1)));
+    CGFloat s = MAX(1, MIN(sp_kb_chat ? 1 : sp_kb_zoom_scale(), b.width * 0.95 / MAX(r.size.width, 1)));
     CGFloat px = CGRectGetMidX(r), py = CGRectGetMidY(r);
     CGFloat want_y = r.size.height ? above - 6 - s * r.size.height / 2 : above * 0.6;
     CGFloat to_x = MAX(b.width - s * (b.width - px), MIN(s * px, b.width / 2));
@@ -283,6 +290,7 @@ static SPKeyboardView *sp_kb_view;
     NSRange _marked;         // location NSNotFound when there's none
     BOOL _syncQueued;        // a sp_sync is coming this run-loop turn
     UIView *_bar;
+    UIScrollView *_chips;    // chat's quick buttons, in the bar
     UITextInputStringTokenizer *_tokenizer;
 }
 @synthesize inputDelegate, markedTextStyle;
@@ -321,31 +329,155 @@ static SPKeyboardView *sp_kb_view;
     return _bar;
 }
 
-// The bar over the keyboard: Done, the one way to close it. A plain button on a plain view, not a
-// toolbar's Done: pressing a Liquid Glass bar button (its flex interaction) switches UIKit's touch
-// delivery to the frame-paced update cycle (UpdateCycle's driver, the scheduler's "waiting main inputs"
-// step), and under the shared main thread (spuikit.m) that step waits out a backup timer, ~20 s on iOS
-// 27.2.1, before it dispatches anything: the press's lift and every touch after it, app-wide. A plain
-// UIButton's touches take the ordinary path (iPhone 16 Pro: each Done in under 30 ms).
+// The bar over the keyboard: Paste and Clear at the left, Done, the one way to close it, at the right, and
+// between them, for chat's box, chat's quick buttons in a row that scrolls sideways (spchat.m). Plain
+// buttons on a plain view, not a toolbar's: pressing a Liquid Glass bar button (its flex interaction)
+// switches UIKit's touch delivery to the frame-paced update cycle (UpdateCycle's driver, the scheduler's
+// "waiting main inputs" step), and under the shared main thread (spuikit.m) that step waits out a backup
+// timer, ~20 s on iOS 27.2.1, before it dispatches anything: the press's lift and every touch after it,
+// app-wide. A plain UIButton's touches take the ordinary path (iPhone 16 Pro: each Done in under 30 ms).
+// One row, the bar's usual height: in landscape on a phone the keyboard already takes over half the
+// screen, and chat's quick buttons wrapped into rows (as the old Chat bar had them) would take the rest.
+static UIButton *sp_kb_bar_button(NSString *title, UIColor *tint, UIFont *font, id target, SEL action) {
+    UIButtonConfiguration *c = [UIButtonConfiguration plainButtonConfiguration];
+    c.title = title;
+    c.baseForegroundColor = tint;
+    c.contentInsets = NSDirectionalEdgeInsetsMake(4, 10, 4, 10);
+    c.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) {
+        NSMutableDictionary *m = [a mutableCopy];
+        m[NSFontAttributeName] = font;
+        return m;
+    };
+    UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
+    [b addTarget:target action:action forControlEvents:UIControlEventPrimaryActionTriggered];
+    return b;
+}
+
 - (void)sp_make_bar {
     _bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
     _bar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     _bar.backgroundColor = UIColor.secondarySystemBackgroundColor;
-    UIButtonConfiguration *c = [UIButtonConfiguration plainButtonConfiguration];
-    c.title = @"Done";
-    c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) {
-        NSMutableDictionary *m = [a mutableCopy];
-        m[NSFontAttributeName] = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-        return m;
-    };
-    UIButton *done = [UIButton buttonWithConfiguration:c primaryAction:nil];
-    [done addTarget:self action:@selector(sp_done) forControlEvents:UIControlEventPrimaryActionTriggered];
-    done.translatesAutoresizingMaskIntoConstraints = NO;
-    [_bar addSubview:done];
+    UIFont *bold = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    UIColor *gold = [UIColor colorWithRed:0.78 green:0.73 blue:0.59 alpha:1];
+    UIButton *paste = sp_kb_bar_button(@"Paste", gold, bold, self, @selector(sp_paste));
+    UIButton *clear = sp_kb_bar_button(@"Clear", gold, bold, self, @selector(sp_clear));
+    UIButton *done = sp_kb_bar_button(@"Done", nil, bold, self, @selector(sp_done));
+    paste.accessibilityIdentifier = @"sp.kb-paste";
+    clear.accessibilityIdentifier = @"sp.kb-clear";
+    done.accessibilityIdentifier = @"sp.kb-done";
+    _chips = [[UIScrollView alloc] init];
+    _chips.showsHorizontalScrollIndicator = NO;
+    _chips.alwaysBounceHorizontal = YES;
+    _chips.hidden = YES;
+    _chips.accessibilityIdentifier = @"sp.chat-quick";
+    for (UIView *v in @[paste, clear, _chips, done]) {
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+        [_bar addSubview:v];
+    }
+    [paste setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [clear setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [done setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UILayoutGuide *m = _bar.layoutMarginsGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [done.trailingAnchor constraintEqualToAnchor:_bar.layoutMarginsGuide.trailingAnchor],
+        [paste.leadingAnchor constraintEqualToAnchor:m.leadingAnchor constant:-10],
+        [clear.leadingAnchor constraintEqualToAnchor:paste.trailingAnchor],
+        [_chips.leadingAnchor constraintEqualToAnchor:clear.trailingAnchor constant:4],
+        [_chips.trailingAnchor constraintEqualToAnchor:done.leadingAnchor constant:-4],
+        [done.trailingAnchor constraintEqualToAnchor:m.trailingAnchor constant:10],
+        [_chips.topAnchor constraintEqualToAnchor:_bar.topAnchor],
+        [_chips.bottomAnchor constraintEqualToAnchor:_bar.bottomAnchor],
+        [paste.centerYAnchor constraintEqualToAnchor:_bar.centerYAnchor],
+        [clear.centerYAnchor constraintEqualToAnchor:_bar.centerYAnchor],
         [done.centerYAnchor constraintEqualToAnchor:_bar.centerYAnchor],
     ]];
+}
+
+// Chat's quick buttons shown, rebuilt each time so a saved entry added in Settings shows; or hidden.
+- (void)sp_show_chat:(BOOL)chat {
+    if (!chat) { _chips.hidden = YES; return; }
+    for (UIView *v in _chips.subviews.copy) [v removeFromSuperview];
+    UIFont *font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    UIColor *gold = [UIColor colorWithRed:0.78 green:0.73 blue:0.59 alpha:1];
+    UIColor *blue = [UIColor colorWithRed:0.55 green:0.78 blue:1 alpha:1];
+    __block CGFloat x = 0;
+    void (^add)(NSString *, NSString *, UIColor *, SEL) = ^(NSString *title, NSString *identifier, UIColor *tint, SEL action) {
+        UIButton *chip = sp_kb_bar_button(title, tint, font, self, action);
+        chip.accessibilityIdentifier = identifier;
+        chip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
+        chip.layer.cornerRadius = 8;
+        // A long saved entry is shown cut short (a tap still sends all of it).
+        CGFloat w = MIN(MAX(ceil([title sizeWithAttributes:@{NSFontAttributeName: font}].width) + 22, 44), 240);
+        chip.frame = CGRectMake(x, 7, w, 30);
+        x += w + 6;
+        [self->_chips addSubview:chip];
+    };
+    for (NSArray<NSString *> *c in sp_chat_channels())
+        add([NSString stringWithFormat:@"%@ %@", c[0], c[1]], [@"sp.chat-channel-" stringByAppendingString:c[0]], blue,
+            @selector(sp_channel:));
+    for (NSString *item in sp_chat_quick_items())
+        add(item, [@"sp.chat-quick-" stringByAppendingString:item], [item hasPrefix:@"/"] ? gold : UIColor.whiteColor,
+            @selector(sp_quick:));
+    _chips.contentSize = CGSizeMake(MAX(x - 6, 0), 44);
+    _chips.contentOffset = CGPointZero;
+    _chips.hidden = NO;
+}
+
+// What the game's box holds of what was typed here, taken out: Backspaces for it, after anything still
+// waiting, and the buffer emptied. The game may have taken some of it already (it turns a leading "/p "
+// into the channel), so a Backspace or two can land on an empty box, where they do nothing.
+- (void)sp_empty_box {
+    [self sp_flush];
+    sp_kb_keep();
+    NSUInteger n = sp_kb_scalars(sp_kb_sent);
+    [self sp_forget];
+    while (n--) sp_kb_backspace(NO);
+}
+
+// A channel: the line typed so far again, with that channel's command at its front (sp_chat_with_channel).
+- (void)sp_channel:(UIButton *)chip {
+    NSString *channel = [chip.accessibilityIdentifier substringFromIndex:@"sp.chat-channel-".length];
+    NSString *line = sp_chat_with_channel([self sp_committed], channel);
+    sp_keyboard_say([@"chat channel " stringByAppendingString:channel]);
+    [self sp_empty_box];
+    [self insertText:line];
+}
+
+// A /command goes out at once, in place of anything typed; a phrase is typed after what's there, spaced.
+// The full entry, not the button's title, which a long one shows cut short.
+- (void)sp_quick:(UIButton *)chip {
+    NSString *item = [chip.accessibilityIdentifier substringFromIndex:@"sp.chat-quick-".length];
+    if ([item hasPrefix:@"/"]) {
+        sp_keyboard_say(@"chat command");  // not which: what was typed isn't logged
+        [self sp_empty_box];
+        [item enumerateSubstringsInRange:NSMakeRange(0, item.length) options:NSStringEnumerationByComposedCharacterSequences
+                              usingBlock:^(NSString *ch, NSRange r, NSRange er, BOOL *stop) { sp_kb_press(sp_kb_code(ch), ch, NO); }];
+        sp_kb_return();
+        return;
+    }
+    NSString *text = [self sp_committed];
+    [self insertText:text.length && ![text hasSuffix:@" "] ? [@" " stringByAppendingString:item] : item];
+}
+
+// Paste and Clear send Cmd chords, which can't wait in the keyboard's queue (spchat.m's sp_chat_tap): they
+// go once what's waiting there has gone out, so they land after what was typed. The buffer starts over,
+// since the box's text is no longer what it holds.
+static void sp_kb_after_queue(void (^then)(void)) {
+    NSUInteger waiting = sp_kb_pending.count + (sp_kb_down ? 1 : 0);
+    if (!waiting) { then(); return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((waiting + 1) * 30 * NSEC_PER_MSEC)), dispatch_get_main_queue(), then);
+}
+
+- (void)sp_paste {
+    sp_keyboard_say(@"Paste");
+    [self sp_forget];
+    sp_kb_after_queue(^{ sp_chat_paste(); });
+}
+
+- (void)sp_clear {
+    sp_keyboard_say(@"Clear");
+    [self sp_forget];
+    sp_kb_after_queue(^{ sp_chat_clear(); });
 }
 
 - (void)sp_done {
@@ -357,6 +489,7 @@ static SPKeyboardView *sp_kb_view;
     if (![super resignFirstResponder]) return NO;
     sp_keyboard_say(@"closed");
     [self sp_forget];
+    if (!sp_kb_focus_known) sp_kb_chat = NO;  // the Chat key's, with no strip to say when chat's box closes
     // Hardware keys need the input view to be first responder again, unless a launcher screen took over
     // (it hands the input view back itself when it's done).
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -716,7 +849,9 @@ static void sp_keyboard_open(CGRect target) {
         sp_kb_apply_zoom(nil);
         return;
     }
-    sp_keyboard_say(target.size.width ? @"shown for the focused box" : @"shown at the edit menu's point");
+    sp_keyboard_say(target.size.width ? (sp_kb_chat ? @"shown for chat's box" : @"shown for the focused box")
+                                      : @"shown at the edit menu's point");
+    [sp_kb_view sp_show_chat:sp_kb_chat];
     [sp_kb_view becomeFirstResponder];
     sp_kb_button_update();
 }
@@ -788,8 +923,7 @@ static void sp_keyboard_touched(CGPoint at) {
 
 // ---- the focused box (the SPKeyboard addon's strip, sphover.m)
 
-static BOOL sp_kb_focus_known;            // the strip is showing: in game, with the UI on
-static CGRect sp_kb_focus = {{INFINITY, INFINITY}, {0, 0}};  // the focused box, UIKit; CGRectNull for none
+// sp_kb_focus_known and sp_kb_focus: at the top of the iPhone's zoom, which the keyboard's close reads.
 
 // The edit menu's Keyboard: the focused box's keyboard; with none focused in game, Return, which opens
 // the chat box, and the keyboard follows its focus; outside the game (the login and character screens,
@@ -805,13 +939,32 @@ static void sp_keyboard_menu(CGPoint at) {
     }
 }
 
+// The Chat key: the keyboard for chat's box if it already has focus (a keyboard closed with Done comes
+// back); otherwise Return, which opens it, and the keyboard follows its focus with chat's quick buttons.
+// Another box focused (an addon's) gets Escape first, which takes its focus, so the Return doesn't go to
+// it. With no SPKeyboard strip to say where chat's box is (its addon off, or the UI hidden), the keyboard
+// comes up at once, with the quick buttons, and stays until Done.
+static void sp_keyboard_chat(void) {
+    if (!CGRectIsNull(sp_kb_focus) && sp_kb_chat) {
+        sp_keyboard_open(sp_kb_focus);
+        return;
+    }
+    sp_keyboard_say(@"Chat: Return");
+    if (!CGRectIsNull(sp_kb_focus)) sp_kb_press(0x35, @"\x1b", NO);
+    sp_kb_return();
+    if (sp_kb_focus_known) return;
+    sp_kb_chat = YES;
+    CGRect g = sp_game_rect();
+    sp_keyboard_open(CGRectMake(g.origin.x + g.size.width * 0.2, CGRectGetMaxY(g) - g.size.height * 0.08, 0, 0));
+}
+
 // From the strip, when it changes: known, whether the strip is showing; box, the focused box in fractions
 // of the client's window (origin bottom left), or CGRectNull. A box gaining focus brings the keyboard up
 // (not with a hardware keyboard, which types for itself, or under a launcher screen), another box moves
 // it there, and the box losing focus (Return sent a chat line, Escape) closes it, so letters don't go to
 // the game's key bindings. A keyboard closed with Done stays closed while the box keeps focus, until the
 // UI focuses it again (Say chosen with chat open: the addon's message changes, the rect the same).
-static void sp_keyboard_focus(BOOL known, CGRect box) {
+static void sp_keyboard_focus(BOOL known, CGRect box, BOOL chat) {
     CGRect r = CGRectNull;
     if (!CGRectIsNull(box)) {
         CGRect g = sp_game_rect();
@@ -824,6 +977,9 @@ static void sp_keyboard_focus(BOOL known, CGRect box) {
     sp_kb_strip_seen |= known;
     sp_kb_button_update();
     sp_kb_focus = r;
+    BOOL was_chat = sp_kb_chat;
+    sp_kb_chat = !CGRectIsNull(r) && chat;
+    if (was_chat != sp_kb_chat && sp_keyboard_up()) [sp_kb_view sp_show_chat:sp_kb_chat];
     if (CGRectIsNull(r)) {
         if (!had) return;
         sp_keyboard_say(@"no box has focus");

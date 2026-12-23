@@ -193,59 +193,21 @@ static void sp_test_keyboard_taps(SPInputView *view) {
                   @"Locked, a sliding thumb doesn't move Space, and Space still presses and releases.");
     [defaults removeObjectForKey:@"sp_controls_locked"];
 
-    // Chat: the key opens the composer; a line goes out as Enter, its keys (Shift where the US layout
-    // needs it), and Enter.
+    // Chat: the key opens the game's chat box, and the on-screen keyboard comes up for it with chat's quick
+    // buttons in its bar (spkeyboard.m). The key's presses are paced, so they'd land in later tests' events:
+    // only the key's presence and the quick buttons' line edits are checked here.
     [defaults removeObjectForKey:@"sp_chat_enabled"]; [view setNeedsLayout]; [view layoutIfNeeded];
     SPKeyboardButton *chat = sp_test_keyboard_button(view, @"chat");
     sp_test_check(!chat.hidden, @"Chat starts shown.");
-    tap = sp_test_touch(chat, chat.center); event = sp_test_event(@[tap]);
-    sp_test_send(tap, UITouchPhaseBegan, event); sp_test_send(tap, UITouchPhaseEnded, event);
-    sp_test_check(sp_chat_composer.superview == view, @"Tapping Chat opens the composer over the game.");
-    // The quick row: phrases go into the field after what's typed. (A /command chip sends after a
-    // delay, which would land in later tests' events, so only its presence is checked.)
-    UIButton *(^chip)(NSString *) = ^UIButton *(NSString *name) {
-        for (UIView *v in sp_chat_composer.subviews)
-            if ([v.accessibilityIdentifier isEqualToString:@"sp.chat-quick"])
-                for (UIView *c in v.subviews)
-                    if ([c.accessibilityIdentifier isEqualToString:[@"sp.chat-" stringByAppendingString:name]])
-                        return (UIButton *)c;
-        return nil;
-    };
-    void (^press)(NSString *) = ^(NSString *name) { [chip(name) sendActionsForControlEvents:UIControlEventTouchUpInside]; };
-    sp_test_check(chip(@"quick-/sit") && chip(@"quick-/sleep") && chip(@"quick-gg") && chip(@"quick-gei") &&
-                  chip(@"channel-/p") && chip(@"channel-/g"), @"The quick row has channels, commands, and phrases.");
-    [sp_chat_composer layoutIfNeeded];
-    UIButton *first = chip(@"channel-/s"), *last = chip(@"quick-heals");
-    sp_test_check(first.frame.origin.y == 0 && last.frame.origin.y > first.frame.origin.y &&
-                  CGRectGetMaxX(last.frame) <= sp_chat_composer.bounds.size.width &&
-                  CGRectGetMaxY(last.superview.frame) <= sp_chat_composer.bounds.size.height,
-                  @"The quick picks wrap downward inside the bar instead of scrolling sideways.");
-    press(@"quick-gg"); press(@"quick-ty");
-    sp_test_check([sp_chat_composer.field.text isEqualToString:@"gg ty"] && sp_chat_composer.superview == view,
-                  @"Phrase chips add to the line, spaced, and leave the bar open.");
-    press(@"channel-/p");
-    sp_test_check([sp_chat_composer.field.text isEqualToString:@"/p gg ty"], @"A channel goes at the front of the line.");
-    press(@"channel-/g");
-    sp_test_check([sp_chat_composer.field.text isEqualToString:@"/g gg ty"], @"Another channel replaces it.");
-    sp_chat_composer.field.text = @"/w Name hi"; press(@"channel-/w");
-    sp_test_check([sp_chat_composer.field.text isEqualToString:@"/w Name hi"], @"The same channel keeps a whisper's name.");
-    press(@"channel-/p");
-    sp_test_check([sp_chat_composer.field.text isEqualToString:@"/p hi"], @"Leaving a whisper drops its name too.");
-    [sp_chat_composer close];
-    sp_test_check(!sp_chat_composer.superview && sp_chat_composer.field.text.length == 0, @"The composer closes.");
-    [sp_events removeAllObjects];
-    sp_chat_send(@"Hi /", 0);
-    NSMutableArray<SPEvent *> *downs = [NSMutableArray array];
-    for (SPEvent *e in sp_events) if (e->type == SPKeyDown) [downs addObject:e];
-    BOOL shifted = NO;
-    for (SPEvent *e in sp_events)
-        if (e->type == SPKeyDown && [e->characters isEqualToString:@"H"]) shifted = (e->modifierFlags & SPShift) != 0;
-    sp_test_check(downs.count == 6 && downs.firstObject->keyCode == sp_hid_to_mac[0x28] &&
-                  downs[1]->keyCode == sp_hid_to_mac[0x0B] && shifted &&
-                  downs[3]->keyCode == sp_hid_to_mac[0x2C] && downs[4]->keyCode == sp_hid_to_mac[0x38] &&
-                  [downs[4]->characters isEqualToString:@"/"] && downs.lastObject->keyCode == sp_hid_to_mac[0x28],
-                  @"A chat line is Enter, its keys with Shift for capitals, and Enter.");
-    sp_test_check(sp_mod_flags == 0 && !sp_repeat_key, @"Chat leaves no key or modifier held.");
+    NSArray<NSString *> *quick = sp_chat_quick_items();
+    sp_test_check([quick containsObject:@"/sit"] && [quick containsObject:@"/sleep"] && [quick containsObject:@"gg"] &&
+                  [quick containsObject:@"gei"] && sp_chat_channels().count == 12,
+                  @"The quick buttons have channels, commands, and phrases.");
+    sp_test_check([sp_chat_with_channel(@"gg ty", @"/p") isEqualToString:@"/p gg ty"], @"A channel goes at the front of the line.");
+    sp_test_check([sp_chat_with_channel(@"/p gg ty", @"/g") isEqualToString:@"/g gg ty"], @"Another channel replaces it.");
+    sp_test_check([sp_chat_with_channel(@"/w Name hi", @"/w") isEqualToString:@"/w Name hi"], @"The same channel keeps a whisper's name.");
+    sp_test_check([sp_chat_with_channel(@"/w Name hi", @"/p") isEqualToString:@"/p hi"], @"Leaving a whisper drops its name too.");
+    sp_test_check([sp_chat_with_channel(@"", @"/s") isEqualToString:@"/s "], @"A channel on an empty line is its command and a space.");
     [sp_events removeAllObjects];
     sp_chat_paste();
     sp_test_check(sp_events.count >= 3 && ((SPEvent *)sp_events[1])->keyCode == sp_hid_to_mac[0x19] &&
