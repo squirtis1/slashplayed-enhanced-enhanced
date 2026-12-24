@@ -12,3 +12,6 @@ build/
 /outputs/
 .claude
 apps/companion-rs/target/
+research/tunneltest/SPTunnelTest.xcodeproj/
+research/tunneltest/Generated/
+apps/client/spapple/target/
