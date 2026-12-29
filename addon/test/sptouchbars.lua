@@ -741,7 +741,7 @@ local countBefore = #casts
 cursor = { "spell", 12, "spell", 9999 }; invoke(SPTouchBarsSpell1, "OnReceiveDrag")
 check(SPTouchBarsDB.bindings[1].value == 1001 and cursor ~= nil and #casts == countBefore, "combat rejects assignment changes")
 cursor = nil
-timingMode = "secret"; tick()
+timingMode = "secret"; event("SPELL_UPDATE_COOLDOWN"); tick()  -- the game reports the change
 check(SPTouchBarsSpell1.cooldown.durationObject == nil, "secret timings clear stale swipe")
 check(SPTouchBarsSpell1.count.text == secretValue, "secret count goes directly to widget")
 specialUI = true; updateDrivers()
@@ -1178,4 +1178,32 @@ click(SPTouchBarsEditorResetPositions)
 check(SPTouchBarsDB.utilityLayout.spacing == 10 and SPTouchBarsEditorResetPositions.text == "Reset positions",
       "the second tap resets the positions and re-arms the safety")
 click(SPTouchBarsEditorDone)
-print("SPTouchBars: ok (native selection inspector, sliders, safe preview, session Undo, independent appearance/glow, secure empty-slot and bar visibility, map control, transparent arrows, quest steps, manual rewards, press feedback, modifier layers, utility spacing, private assignments, native/pet bars, combat, persistence, zoom slider)")
+-- Redraws follow the game's events; between them only range is checked, a full refresh runs each
+-- second, and an untouched layout has no per-frame work on its buttons.
+local usableCalls, inRange = 0, true
+local usableBefore, rangeBefore = C_Spell.IsSpellUsable, C_Spell.IsSpellInRange
+C_Spell.IsSpellUsable = function() usableCalls = usableCalls + 1; return true, false end
+C_Spell.IsSpellInRange = function() return inRange end
+event("SPELL_UPDATE_USABLE"); tick()
+check(SPTouchBarsSpell1:IsShown() and SPTouchBarsSpell1.icon.color[2] == 1, "a game event redraws the buttons")
+local afterEvent = usableCalls
+tick(); tick(); tick()
+check(usableCalls == afterEvent, "with no event the buttons aren't redrawn before the safety second")
+inRange = false; tick()
+check(SPTouchBarsSpell1.icon.color[2] == 0.35 and usableCalls == afterEvent, "range alone is still checked between events")
+tick(); tick()
+check(usableCalls > afterEvent, "a full refresh still runs each second")
+C_Spell.IsSpellUsable, C_Spell.IsSpellInRange = usableBefore, rangeBefore
+local function updaters()
+    local n = 0
+    for _, frame in ipairs(frames) do if frame.scripts.OnUpdate and frame:IsShown() then n = n + 1 end end
+    return n
+end
+check(SPTouchBarsSpell1.scripts.OnUpdate == nil and SPTouchBarsUtility1.scripts.OnUpdate == nil,
+      "buttons have no OnUpdate of their own")
+local idle = updaters()
+mouse = true; invoke(SPTouchBarsSpell1, "OnMouseDown", "LeftButton")
+check(updaters() == idle + 1 and SPTouchBarsSpell1.pressOverlay.shown, "a press starts the one watcher")
+mouse = false; tick()
+check(updaters() == idle and not SPTouchBarsSpell1.pressOverlay.shown, "the watcher sees the lift, then stops")
+print("SPTouchBars: ok (native selection inspector, sliders, safe preview, session Undo, independent appearance/glow, secure empty-slot and bar visibility, map control, transparent arrows, quest steps, manual rewards, press feedback, modifier layers, utility spacing, private assignments, native/pet bars, combat, persistence, zoom slider, event-driven redraws)")

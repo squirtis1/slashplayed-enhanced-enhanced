@@ -217,19 +217,9 @@ local function cooldown(button, spell, item)
         readableCooldown(button.cooldown, { startTime = start, duration = length, isEnabled = enabled })
     else button.cooldown:Clear() end
 end
-local function updateButton(button)
-    local entry = binding(button)
-    local spell, item, texture = content(entry)
-    if readable(texture) then
-        button.icon:SetTexture(texture or "Interface\\Icons\\INV_Misc_QuestionMark")
-        button.hasIcon = texture and true or false
-        button.icon:SetAlpha(texture and db.appearance[button.kind == "utility" and "utility" or "spells"].iconAlpha or 0)
-    end
-    local usable, mana, range = true, false, nil
-    if spell then
-        usable, mana = C_Spell.IsSpellUsable(spell)
-        if C_Spell.IsSpellInRange then range = C_Spell.IsSpellInRange(spell, "target") end
-    end
+-- Red out of range, blue short of power, grey unusable, from what updateButton last read.
+local function tint(button)
+    local usable, mana, range = button.usable, button.mana, button.range
     if readable(range) and range == false then
         button.icon:SetVertexColor(1, 0.35, 0.3)
     elseif readable(usable) and readable(mana) then
@@ -239,6 +229,25 @@ local function updateButton(button)
     else
         button.icon:SetVertexColor(1, 1, 1)
     end
+end
+local function updateButton(button)
+    local entry = binding(button)
+    local spell, item, texture = content(entry)
+    if readable(texture) then
+        -- Only a new icon is set: refresh runs on every change the game reports, mostly cooldowns.
+        local shown = texture or "Interface\\Icons\\INV_Misc_QuestionMark"
+        if button.iconTexture ~= shown then button.icon:SetTexture(shown); button.iconTexture = shown end
+        button.hasIcon = texture and true or false
+        button.icon:SetAlpha(texture and db.appearance[button.kind == "utility" and "utility" or "spells"].iconAlpha or 0)
+    end
+    local usable, mana, range = true, false, nil
+    if spell then
+        usable, mana = C_Spell.IsSpellUsable(spell)
+        if C_Spell.IsSpellInRange then range = C_Spell.IsSpellInRange(spell, "target") end
+    end
+    -- Kept for the range pass (refreshRange), which re-tints between full refreshes.
+    button.tintSpell, button.usable, button.mana, button.range = spell, usable, mana, range
+    tint(button)
     local count
     if item then count = C_Item.GetItemCount(item, false, true)
     elseif spell then
@@ -256,6 +265,21 @@ local function refresh()
     for _, group in ipairs({ spells, tools }) do
         for _, button in ipairs(group) do
             if button:IsShown() then updateButton(button) end
+        end
+    end
+end
+-- Range has no event while you walk, so it's polled, alone, between the full refreshes.
+local function refreshRange()
+    if not initialized or not C_Spell.IsSpellInRange then return end
+    for _, group in ipairs({ spells, tools }) do
+        for _, button in ipairs(group) do
+            if button.tintSpell and button:IsShown() then
+                local range = C_Spell.IsSpellInRange(button.tintSpell, "target")
+                if not (readable(range) and readable(button.range) and range == button.range) then
+                    button.range = range
+                    tint(button)
+                end
+            end
         end
     end
 end
@@ -471,6 +495,41 @@ local function selectionVisuals()
         for _, button in ipairs(group) do paintButton(button) end
     end
 end
+-- Buttons held down or being dragged. One plain frame follows them, shown only while there are any,
+-- so an untouched layout costs nothing per frame; before, every button ran its own OnUpdate. A plain
+-- frame, too, because a protected button's scripts can't be set in combat, and a press there still
+-- has to see the finger lift.
+local watched, watcher = {}, CreateFrame("Frame")
+watcher:Hide()
+local function follow(button)
+    if button.pressed and not IsMouseButtonDown("LeftButton") then
+        button.pressed = false
+        paintButton(button)
+    end
+    if not button.moving then return end
+    if InCombatLockdown() or not editing or not IsMouseButtonDown("LeftButton") then stopMoving(button); return end
+    local x, y = GetCursorPosition()
+    local scale, config = UIParent:GetEffectiveScale(), configFor(button)
+    local cx, cy = x / scale + button.dragX, y / scale + button.dragY
+    -- Spell circles, Interact, and Target snap their centers to the grid's lines, counted from the
+    -- grid's zero (the screen's bottom left plus its offset), so the whole right-hand cluster lines up.
+    local snaps = button.kind == "spells" or button.kind == "controls" and (button.index == "interact" or button.index == "target")
+    if snaps and db.grid.enabled then
+        local g = db.grid
+        cx = math.floor((cx - g.ox) / g.x + 0.5) * g.x + g.ox
+        cy = math.floor((cy - g.oy) / g.y + 0.5) * g.y + g.oy
+    end
+    config.x, config.y = cx / UIParent:GetWidth(), cy / UIParent:GetHeight()
+    if button.kind == "utility" then layoutUtility() else position(button) end
+end
+watcher:SetScript("OnUpdate", function(self)
+    for button in pairs(watched) do
+        follow(button)
+        if not button.pressed and not button.moving then watched[button] = nil end
+    end
+    if not next(watched) then self:Hide() end
+end)
+local function watch(button) watched[button] = true; watcher:Show() end
 local function makeEditable(button)
     button:SetScript("OnMouseDown", function(self, mouse)
         if not editing or InCombatLockdown() or mouse ~= "LeftButton" then return end
@@ -484,33 +543,14 @@ local function makeEditable(button)
             local bx, by = anchor:GetCenter()
             self.dragX, self.dragY = bx - x / scale, by - y / scale
             self.moving = true
+            watch(self)
         end
     end)
     button:SetScript("OnMouseUp", function(self) stopMoving(self) end)
-    button:SetScript("OnUpdate", function(self)
-        if self.pressed and not IsMouseButtonDown("LeftButton") then
-            self.pressed = false
-            paintButton(self)
-        end
-        if not self.moving then return end
-        if InCombatLockdown() or not editing or not IsMouseButtonDown("LeftButton") then stopMoving(self); return end
-        local x, y = GetCursorPosition()
-        local scale, config = UIParent:GetEffectiveScale(), configFor(self)
-        local cx, cy = x / scale + self.dragX, y / scale + self.dragY
-        -- Spell circles, Interact, and Target snap their centers to the grid's lines, counted from the
-        -- grid's zero (the screen's bottom left plus its offset), so the whole right-hand cluster lines up.
-        local snaps = self.kind == "spells" or self.kind == "controls" and (self.index == "interact" or self.index == "target")
-        if snaps and db.grid.enabled then
-            local g = db.grid
-            cx = math.floor((cx - g.ox) / g.x + 0.5) * g.x + g.ox
-            cy = math.floor((cy - g.oy) / g.y + 0.5) * g.y + g.oy
-        end
-        config.x, config.y = cx / UIParent:GetWidth(), cy / UIParent:GetHeight()
-        if self.kind == "utility" then layoutUtility() else position(self) end
-    end)
     button:HookScript("OnMouseDown", function(self, mouse)
         if mouse == "LeftButton" then
             self.pressed = true
+            watch(self)
             paintButton(self)
             -- A tap of the iPhone's Taptic Engine: SPKeyboard sends the press to the shim (on the headset,
             -- where SPKeyboard isn't installed, there's no such function).
@@ -1628,19 +1668,42 @@ events:SetScript("OnEvent", function(_, event, name, questID)
         selectionVisuals()
     elseif initialized and not InCombatLockdown() then apply() end
 end)
-local elapsedSinceRefresh = 0
+-- The buttons redraw when the game says something they show has changed (cooldowns, usability and
+-- power, charges, bag counts, icons, target, form), at most once a frame however many such events
+-- come at once. Range has no event, so it's checked alone five times a second, and a full refresh
+-- each second catches anything no event reports (a macro whose spell follows its conditions).
+-- Before, every visible button was redrawn ten times a second whether anything had changed or not.
+local buttonEvents = CreateFrame("Frame")
+for _, event in ipairs({ "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_USABLE", "SPELL_UPDATE_CHARGES", "SPELL_UPDATE_ICON",
+                         "ACTIONBAR_UPDATE_COOLDOWN", "ACTIONBAR_UPDATE_USABLE", "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN",
+                         "PLAYER_TARGET_CHANGED", "PLAYER_ENTERING_WORLD", "UPDATE_SHAPESHIFT_FORM", "SPELLS_CHANGED",
+                         "UPDATE_MACROS", "PLAYER_EQUIPMENT_CHANGED", "UNIT_INVENTORY_CHANGED" }) do
+    pcall(buttonEvents.RegisterEvent, buttonEvents, event)  -- one this client lacks is skipped, not an error
+end
+local buttonsDirty = true
+buttonEvents:SetScript("OnEvent", function() buttonsDirty = true end)
+local elapsedSinceInteract, elapsedSinceRange, elapsedSinceFull = 0, 0, 0
 events:SetScript("OnUpdate", function(_, elapsed)
     if pendingNearbyInteract and initialized and not InCombatLockdown() then
         pendingNearbyInteract = false
         updateNearbyInteraction()
     end
-    elapsedSinceRefresh = elapsedSinceRefresh + elapsed
-    if elapsedSinceRefresh >= 0.1 then
-        elapsedSinceRefresh = 0
+    -- Interact's caption follows the quest and gossip windows, which it samples here, as before.
+    elapsedSinceInteract = elapsedSinceInteract + elapsed
+    if elapsedSinceInteract >= 0.1 then
+        elapsedSinceInteract = 0
         if initialized and not InCombatLockdown() then
             if updateInteractAction() then controlsHeader:Execute([[ self:RunAttribute("update-page") ]]) end
         end
-        refresh(); updateInteractIcon()
+        updateInteractIcon()
+    end
+    elapsedSinceRange, elapsedSinceFull = elapsedSinceRange + elapsed, elapsedSinceFull + elapsed
+    if buttonsDirty or elapsedSinceFull >= 1 then
+        buttonsDirty, elapsedSinceRange, elapsedSinceFull = false, 0, 0
+        refresh()
+    elseif elapsedSinceRange >= 0.2 then
+        elapsedSinceRange = 0
+        refreshRange()
     end
 end)
 SLASH_SPTOUCHBARS1 = "/sptouch"

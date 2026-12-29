@@ -141,6 +141,9 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Changed
 
+- Forever's touch bars do less work while you play: their buttons redraw when a cooldown, charge,
+  item count, or anything else they show changes, not ten times a second regardless, and only a
+  button you're touching is followed each frame. Cooldown timers count down as before.
 - **Chat** now opens the game's own chat box with the on-screen keyboard, and the quick buttons
   (channels, /commands, and phrases) sit in a row above the keys, which you can swipe sideways. The
   separate chat bar at the top of the screen is gone, and so is the brief keyboard flash and zoom it
