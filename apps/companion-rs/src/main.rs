@@ -203,6 +203,8 @@ impl Frontend for Cli<'_> {
             Event::Say(line) => eprintln!("- {line}"),
             // The device asks for Trust itself; the command line has never said more about it.
             Event::Wait(Wait::Trust { .. }) => {}
+            // A line for the first of these and every tenth: the window's changes in place.
+            Event::Wait(Wait::AppleRefusing { n }) if n != 2 && n % 10 != 0 => {}
             Event::Wait(w) => eprintln!("{}", w.text()),
             Event::Done(done) => {
                 eprintln!();
@@ -210,7 +212,7 @@ impl Frontend for Cli<'_> {
                     eprintln!("{line}");
                 }
             }
-            Event::Step(_) | Event::Progress(_) => {}
+            Event::Step(_) | Event::Progress(_) | Event::Name { .. } => {}
         }
     }
 
@@ -290,7 +292,7 @@ impl Frontend for Cli<'_> {
         Box::pin(async move {
             eprintln!("This Apple ID has {} teams:", teams.len());
             for (i, t) in teams.iter().enumerate() {
-                eprintln!("  {}: {} ({})", i + 1, t.name.as_deref().unwrap_or("?"), t.team_id);
+                eprintln!("  {}: {}", i + 1, flow::team_label(t));
             }
             let n: usize = ask("Which one should sign Slashplayed? ")?.parse().map_err(|_| report!("not a number from the list"))?;
             if n == 0 || n > teams.len() {
