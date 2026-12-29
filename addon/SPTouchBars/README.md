@@ -199,6 +199,29 @@ The addon ships the antialiased `SPTouchBars.tga`; `art/cycle.svg` is the editab
 `python3 art/build_cycle.py` regenerates both from shared geometry (requires Pillow). **Set arrows: on/off** can hide this control separately.
 Turn a disabled standalone control back on in Settings before editing it.
 
+### Two layouts and the Spec button
+
+Each character keeps two whole layouts, **Layout 1** and **Layout 2**: spell assignments on every layer,
+positions and sizes, the utility bar, controls, appearance, and visibility (the grid stays account-wide).
+An existing setup becomes Layout 1, and Layout 2 starts as a copy. `SPTouchBarsDB` is always the layout in
+use, so nothing else changed shape; `SPTouchBarsLayouts` (per character) holds the other one, which is
+active, and **Follow my spec**.
+
+With Follow my spec on, the layout follows each change of spec, from the talent window, a macro, or a
+login on the other spec: Layout 1 for the first spec, Layout 2 for the second. Only a change of spec moves
+it, so a layout picked by hand stays until the spec itself changes. Forever's dual spec is two spec groups,
+switched as its talent window does (`GetNumSpecGroups`, `C_SpecializationInfo.GetActiveSpecGroup` and
+`SetActiveSpecGroup`, ending in `ACTIVE_TALENT_GROUP_CHANGED`); older clients' talent groups and retail's
+saved loadouts work the same way.
+
+The round **Spec** button, left of Map, switches to the other spec, and the layout follows once the game
+finishes the switch (always, even with Follow my spec off). With no second spec, it switches only the
+layout. Its number is the layout in use. It moves and resizes like Map, and the Controls tab hides it.
+**More...** in the editor has **Layout 1** / **Layout 2**, **Follow my spec**, and **Copy to Layout N**
+(two taps). `/sptouch 1`, `/sptouch 2`, and `/sptouch spec` do the same from chat or a macro. Neither
+switches in combat, since that moves and reassigns secure buttons: a layout asked for in combat comes when
+it ends.
+
 `/sptouch status` reports the current nearby interaction mode (3 means all input types) and whether
 the native Interact button is available.
 

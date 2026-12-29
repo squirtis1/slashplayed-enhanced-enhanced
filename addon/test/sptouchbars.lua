@@ -395,6 +395,12 @@ function CameraZoomIn(yards) cameraDistance = math.max(0, cameraDistance - yards
 function CameraZoomOut(yards) cameraDistance = cameraDistance + yards end
 
 -- An existing mirror-mode layout must migrate without importing anything from native slots.
+-- A /reload: the old UI's frames are gone, so they hear no more events and run no more updates (both
+-- copies would otherwise act on the shared saved variables), and the addon loads afresh.
+local function reload()
+    for _, frame in ipairs(frames) do frame.events, frame.scripts.OnUpdate = {}, nil end
+    dofile(path)
+end
 SPTouchBarsDB = { count = 6, utilityCount = 8, spells = {}, utility = {}, version = 1 }
 dofile(path)
 event("PLAYER_LOGIN")
@@ -741,7 +747,7 @@ local countBefore = #casts
 cursor = { "spell", 12, "spell", 9999 }; invoke(SPTouchBarsSpell1, "OnReceiveDrag")
 check(SPTouchBarsDB.bindings[1].value == 1001 and cursor ~= nil and #casts == countBefore, "combat rejects assignment changes")
 cursor = nil
-timingMode = "secret"; tick()
+timingMode = "secret"; event("SPELL_UPDATE_COOLDOWN"); tick()  -- the game reports the change
 check(SPTouchBarsSpell1.cooldown.durationObject == nil, "secret timings clear stale swipe")
 check(SPTouchBarsSpell1.count.text == secretValue, "secret count goes directly to widget")
 specialUI = true; updateDrivers()
@@ -789,7 +795,7 @@ SPTouchBarsDB.bindings[3] = { kind = "spell", value = "invalid" }
 SPTouchBarsDB.layers = false
 event("PLAYER_LOGOUT")
 check(temporaryInteractMode == nil, "logout/reload releases our temporary interaction mode")
-dofile(path); event("PLAYER_LOGIN")
+reload(); event("PLAYER_LOGIN")
 check(SPTouchBarsDB.spells[1].x == savedX and SPTouchBarsDB.bindings[1].value == 1001, "saved layout and private assignments survive reload")
 check(SPTouchBarsDB.grid == SPTouchBarsAccount.grid and SPTouchBarsDB.grid.x == 80 and SPTouchBarsDB.grid.y == 80,
       "a saved grid size wins over the defaults after a reload")
@@ -917,7 +923,7 @@ combat = true; updateDrivers(); event("PLAYER_REGEN_DISABLED")
 SPTouchBarsSpellsOutlineOpacity:SetValue(50)
 check(SPTouchBarsDB.appearance.spells.outlineAlpha == 0.5, "appearance preview only changes combat-safe textures")
 combat = false; updateDrivers(); event("PLAYER_REGEN_ENABLED")
-event("PLAYER_LOGOUT"); dofile(path); event("PLAYER_LOGIN")
+event("PLAYER_LOGOUT"); reload(); event("PLAYER_LOGIN")
 check(SPTouchBarsDB.appearance.spells.outlineColor.r == 1 and SPTouchBarsDB.appearance.spells.outlineAlpha == 0.5, "outline RGB and opacity survive reload")
 click(control("Reset appearance"))
 check(SPTouchBarsDB.appearance.spells.outlineColor == nil and SPTouchBarsDB.appearance.spells.outlineAlpha == 1, "appearance reset restores defaults")
@@ -926,7 +932,7 @@ SPTouchBarsSpellsIconOpacity:SetValue(40)
 check(SPTouchBarsDB.appearance.spells.iconAlpha == 0.4 and SPTouchBarsSpell1.icon.alpha == 0.4
       and SPTouchBarsSpell1.rim.color[4] == 1 and SPTouchBarsUtility1.icon.alpha ~= 0.4,
       "icon opacity fades spell icons only, leaving outlines and utility alone")
-event("PLAYER_LOGOUT"); dofile(path); event("PLAYER_LOGIN")
+event("PLAYER_LOGOUT"); reload(); event("PLAYER_LOGIN")
 check(SPTouchBarsDB.appearance.spells.iconAlpha == 0.4 and SPTouchBarsSpell1.icon.alpha == 0.4, "icon opacity survives reload")
 click(control("Reset appearance"))
 check(SPTouchBarsDB.appearance.spells.iconAlpha == 1 and SPTouchBarsSpell1.icon.alpha == 1, "appearance reset restores icon opacity")
@@ -1050,7 +1056,7 @@ SPTouchBarsDB.outlineColor = { r = 0.9, g = 0.6, b = 0.2 }
 SPTouchBarsDB.outlineAlpha = 0.35
 SPTouchBarsDB.visibility.utility.enabled = false
 local mapX = SPTouchBarsDB.controls.map.x
-event("PLAYER_LOGOUT"); dofile(path); event("PLAYER_LOGIN")
+event("PLAYER_LOGOUT"); reload(); event("PLAYER_LOGIN")
 check(SPTouchBarsDB.appearance.spells.outlineAlpha == 0.35 and SPTouchBarsDB.appearance.utility.outlineColor.r == 0.9
       and SPTouchBarsDB.appearance.spells.outlineColor ~= SPTouchBarsDB.appearance.utility.outlineColor,
       "legacy appearance is copied into two independent groups")
@@ -1178,4 +1184,144 @@ click(SPTouchBarsEditorResetPositions)
 check(SPTouchBarsDB.utilityLayout.spacing == 10 and SPTouchBarsEditorResetPositions.text == "Reset positions",
       "the second tap resets the positions and re-arms the safety")
 click(SPTouchBarsEditorDone)
-print("SPTouchBars: ok (native selection inspector, sliders, safe preview, session Undo, independent appearance/glow, secure empty-slot and bar visibility, map control, transparent arrows, quest steps, manual rewards, press feedback, modifier layers, utility spacing, private assignments, native/pet bars, combat, persistence, zoom slider)")
+-- Redraws follow the game's events; between them only range is checked, a full refresh runs each
+-- second, and an untouched layout has no per-frame work on its buttons.
+local usableCalls, inRange = 0, true
+local usableBefore, rangeBefore = C_Spell.IsSpellUsable, C_Spell.IsSpellInRange
+C_Spell.IsSpellUsable = function() usableCalls = usableCalls + 1; return true, false end
+C_Spell.IsSpellInRange = function() return inRange end
+event("SPELL_UPDATE_USABLE"); tick()
+check(SPTouchBarsSpell1:IsShown() and SPTouchBarsSpell1.icon.color[2] == 1, "a game event redraws the buttons")
+local afterEvent = usableCalls
+tick(); tick(); tick()
+check(usableCalls == afterEvent, "with no event the buttons aren't redrawn before the safety second")
+inRange = false; tick()
+check(SPTouchBarsSpell1.icon.color[2] == 0.35 and usableCalls == afterEvent, "range alone is still checked between events")
+tick(); tick()
+check(usableCalls > afterEvent, "a full refresh still runs each second")
+C_Spell.IsSpellUsable, C_Spell.IsSpellInRange = usableBefore, rangeBefore
+local function updaters()
+    local n = 0
+    for _, frame in ipairs(frames) do if frame.scripts.OnUpdate and frame:IsShown() then n = n + 1 end end
+    return n
+end
+check(SPTouchBarsSpell1.scripts.OnUpdate == nil and SPTouchBarsUtility1.scripts.OnUpdate == nil,
+      "buttons have no OnUpdate of their own")
+local idle = updaters()
+mouse = true; invoke(SPTouchBarsSpell1, "OnMouseDown", "LeftButton")
+check(updaters() == idle + 1 and SPTouchBarsSpell1.pressOverlay.shown, "a press starts the one watcher")
+mouse = false; tick()
+check(updaters() == idle and not SPTouchBarsSpell1.pressOverlay.shown, "the watcher sees the lift, then stops")
+-- Two layouts per character, for dual spec, and the Spec button.
+check(SPTouchBarsLayouts.active == 1 and SPTouchBarsLayouts.followSpec and SPTouchBarsSpec:IsShown()
+      and SPTouchBarsSpec.stateLabel.text == 1, "an existing setup becomes Layout 1, with the Spec button showing it")
+check(math.abs(SPTouchBarsSpec.x - 1116) < 0.001 and math.abs(SPTouchBarsSpec.y - 604) < 0.001,
+      "the Spec button starts just left of Map")
+local layoutOne, sizeOne = SPTouchBarsDB, SPTouchBarsDB.spells[1].size
+SlashCmdList.SPTOUCHBARS("2")
+check(SPTouchBarsLayouts.active == 2 and SPTouchBarsDB ~= layoutOne and SPTouchBarsLayouts.other == layoutOne
+      and SPTouchBarsDB.bindings[1].value == layoutOne.bindings[1].value and SPTouchBarsSpec.stateLabel.text == 2,
+      "Layout 2 starts as a copy of Layout 1, kept apart from it")
+check(SPTouchBarsDB.grid == SPTouchBarsAccount.grid, "both layouts share the account's grid")
+SPTouchBarsDB.spells[1].size = 100
+SPTouchBarsDB.bindings[1] = { kind = "spell", value = 4242 }
+SlashCmdList.SPTOUCHBARS("1")
+check(SPTouchBarsDB == layoutOne and SPTouchBarsSpell1.w == sizeOne and SPTouchBarsSpell1:GetAttribute("spell") == 1001,
+      "Layout 1 comes back with its own sizes and spells")
+SlashCmdList.SPTOUCHBARS("2")
+check(SPTouchBarsSpell1.w == 100 and SPTouchBarsSpell1:GetAttribute("spell") == 4242,
+      "Layout 2 moves and reassigns the secure buttons")
+combat = true; updateDrivers(); event("PLAYER_REGEN_DISABLED")
+SlashCmdList.SPTOUCHBARS("1")
+check(SPTouchBarsLayouts.active == 2 and SPTouchBarsSpell1:GetAttribute("spell") == 4242, "no layout switch in combat")
+combat = false; updateDrivers(); event("PLAYER_REGEN_ENABLED")
+check(SPTouchBarsLayouts.active == 1 and SPTouchBarsSpell1:GetAttribute("spell") == 1001,
+      "a switch asked for in combat happens when it ends")
+-- Forever's dual spec: two spec groups, switched by a cast whose end the game announces, through the
+-- same calls as its talent window.
+local talentGroup, setCalls, specGroups = 1, 0, 2
+function GetNumSpecGroups() return specGroups end
+C_SpecializationInfo = {
+    GetActiveSpecGroup = function() return talentGroup end,
+    SetActiveSpecGroup = function(n) setCalls = setCalls + 1; talentGroup = n end,
+}
+event("ACTIVE_TALENT_GROUP_CHANGED")
+check(SPTouchBarsLayouts.active == 1, "spec 1 keeps Layout 1")
+click(SPTouchBarsSpec)
+check(setCalls == 1 and talentGroup == 2 and SPTouchBarsLayouts.active == 1,
+      "the Spec button starts the switch, and the layout waits for the game to finish it")
+event("ACTIVE_TALENT_GROUP_CHANGED")
+check(SPTouchBarsLayouts.active == 2 and SPTouchBarsSpell1:GetAttribute("spell") == 4242, "the layout follows the new spec")
+talentGroup = 1; event("ACTIVE_TALENT_GROUP_CHANGED")
+check(SPTouchBarsLayouts.active == 1, "a spec changed elsewhere brings its layout, with Follow my spec on")
+SlashCmdList.SPTOUCHBARS("2"); event("PLAYER_TALENT_UPDATE")
+check(SPTouchBarsLayouts.active == 2, "a layout picked by hand stays until the spec itself changes")
+combat = true; updateDrivers(); event("PLAYER_REGEN_DISABLED")
+click(SPTouchBarsSpec)
+check(setCalls == 1, "the Spec button does nothing in combat")
+combat = false; updateDrivers(); event("PLAYER_REGEN_ENABLED")
+SPTouchBarsLayouts.followSpec = false
+talentGroup = 2; event("ACTIVE_TALENT_GROUP_CHANGED")
+SlashCmdList.SPTOUCHBARS("1")
+talentGroup = 1; event("ACTIVE_TALENT_GROUP_CHANGED")
+check(SPTouchBarsLayouts.active == 1, "with Follow my spec off, a spec change elsewhere leaves the layout")
+SlashCmdList.SPTOUCHBARS("2")
+click(SPTouchBarsSpec); event("ACTIVE_TALENT_GROUP_CHANGED")
+check(talentGroup == 2 and SPTouchBarsLayouts.active == 2, "the Spec button still brings its layout with Follow off")
+click(SPTouchBarsSpec); event("ACTIVE_TALENT_GROUP_CHANGED")
+check(talentGroup == 1 and SPTouchBarsLayouts.active == 1, "and back")
+SPTouchBarsLayouts.followSpec = true
+-- With no second spec, the button switches only the layout.
+specGroups = 1
+click(SPTouchBarsSpec)
+check(SPTouchBarsLayouts.active == 2 and talentGroup == 1, "no second spec: the Spec button switches the layout alone")
+GetNumSpecGroups, C_SpecializationInfo = nil, nil
+-- Older clients name them talent groups.
+SlashCmdList.SPTOUCHBARS("1")
+local oldGroup = 1
+function GetNumTalentGroups() return 2 end
+function GetActiveTalentGroup() return oldGroup end
+function SetActiveTalentGroup(n) oldGroup = n end
+event("ACTIVE_TALENT_GROUP_CHANGED")
+click(SPTouchBarsSpec); event("ACTIVE_TALENT_GROUP_CHANGED")
+check(oldGroup == 2 and SPTouchBarsLayouts.active == 2, "talent groups switch the same way")
+GetNumTalentGroups, GetActiveTalentGroup, SetActiveTalentGroup = nil, nil, nil
+-- The newer talent system: two saved loadouts, switched by loading one.
+SlashCmdList.SPTOUCHBARS("1")
+local loadout, loads = 11, {}
+PlayerUtil = { GetCurrentSpecID = function() return 7 end }
+Enum.LoadConfigResult = { Error = 0, NoChangesNecessary = 1, LoadInProgress = 2, Ready = 3 }
+C_ClassTalents = {
+    GetConfigIDsBySpecID = function(spec) check(spec == 7, "loadouts of the current spec"); return { 11, 22 } end,
+    GetLastSelectedSavedConfigID = function() return loadout end,
+    LoadConfig = function(id, autoApply) loads[#loads + 1] = id; check(autoApply, "a loadout is applied"); return 2 end,
+    UpdateLastSelectedSavedConfigID = function(spec, id) loadout = id end,
+}
+event("TRAIT_CONFIG_UPDATED")
+check(SPTouchBarsLayouts.active == 1, "the first loadout keeps Layout 1")
+click(SPTouchBarsSpec)
+check(loads[1] == 22, "the Spec button loads the second loadout")
+event("TRAIT_CONFIG_UPDATED")
+check(SPTouchBarsLayouts.active == 2, "the layout follows the loadout")
+click(SPTouchBarsSpec); event("TRAIT_CONFIG_UPDATED")
+check(loads[2] == 11 and SPTouchBarsLayouts.active == 1, "and back to the first")
+C_ClassTalents, PlayerUtil, Enum.LoadConfigResult = nil, nil, nil
+SlashCmdList.SPTOUCHBARS("2")
+-- The editor: Layout buttons, Copy (two taps), and hiding the Spec button.
+click(control("Edit layout")); click(SPTouchBarsEditorMore)
+check(SPTouchBarsEditorLayout2.chosen and SPTouchBarsEditorCopyLayout.text == "Copy to Layout 1",
+      "the editor shows the layout in use")
+click(SPTouchBarsEditorCopyLayout)
+check(SPTouchBarsLayouts.other.spells[1].size == sizeOne, "the first tap on Copy only asks to confirm")
+click(SPTouchBarsEditorCopyLayout)
+check(SPTouchBarsLayouts.other.spells[1].size == 100 and SPTouchBarsLayouts.other ~= SPTouchBarsDB,
+      "the second tap copies this layout over the other")
+click(SPTouchBarsEditorLayout1)
+check(SPTouchBarsLayouts.active == 1 and SPTouchBarsSpell1.w == 100 and SPTouchBarsEditor.shown,
+      "switching while editing keeps the editor open on the other layout")
+click(SPTouchBarsTabcontrols); click(SPTouchBarsEditorEnablespec)
+check(not SPTouchBarsDB.controls.spec.enabled and not SPTouchBarsSpec:IsShown(), "the Spec button can be hidden")
+click(SPTouchBarsEditorEnablespec)
+click(SPTouchBarsEditorDone)
+check(SPTouchBarsSpec:IsShown(), "and shown again")
+print("SPTouchBars: ok (native selection inspector, sliders, safe preview, session Undo, independent appearance/glow, secure empty-slot and bar visibility, map control, transparent arrows, quest steps, manual rewards, press feedback, modifier layers, utility spacing, private assignments, native/pet bars, combat, persistence, zoom slider, event-driven redraws, dual-spec layouts)")

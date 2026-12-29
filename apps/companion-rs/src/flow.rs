@@ -131,8 +131,10 @@ pub enum Wait {
     Trust { device: String },
     /// Developer Mode is off, with Slashplayed installed: its steps on the device (DEVELOPER_MODE_STEPS).
     DeveloperMode { device: String },
-    /// The sign-in waiting out a busy Apple sign-in server (account.rs; issue #188).
+    /// The sign-in trying again: Apple's server is busy (account.rs; issue #188).
     AppleBusy,
+    /// The sign-in trying again with its `n`th device identity: Apple refused the last one (account.rs).
+    AppleRefusing { n: u32 },
 }
 
 impl Wait {
@@ -151,6 +153,7 @@ impl Wait {
                 format!("Developer Mode is off on {device}. On it: {}", DEVELOPER_MODE_STEPS.join(" "))
             }
             Wait::AppleBusy => crate::account::BUSY.to_string(),
+            Wait::AppleRefusing { n } => crate::account::refusing(*n),
         }
     }
 }
@@ -235,6 +238,9 @@ pub enum Event {
     Step(Step),
     /// One line of what happened (the command line's "- " lines).
     Say(String),
+    /// A name the lines and the error may hold that can be the person's own (the device's, the team's, another
+    /// computer's), before the first of them does, and what Copy Details says in its place.
+    Name { name: String, instead: String },
     /// The device waits for the person.
     Wait(Wait),
     /// The app's install on the device, in percent.
@@ -362,6 +368,17 @@ pub trait Backend {
     async fn send_token(&mut self) -> Result<bool, Report>;
 }
 
+/// A team as the person picks it and as the run says it: its name, ID, and whether it's free or paid, when
+/// Apple's list says.
+pub fn team_label(t: &DeveloperTeam) -> String {
+    let kind = match t.is_free() {
+        Some(true) => ", free",
+        Some(false) => ", paid",
+        None => "",
+    };
+    format!("{} ({}){kind}", t.name.as_deref().unwrap_or("?"), t.team_id)
+}
+
 /// Exactly one team is the one: none is an error, several are the person's to choose.
 pub fn only_team(teams: &[DeveloperTeam]) -> Result<Option<usize>, Report> {
     match teams.len() {
@@ -428,7 +445,10 @@ pub async fn install(b: &mut impl Backend, ui: &dyn Frontend, opts: &Options<'_>
         bail!("not a number from the list");
     }
     let team = teams.remove(i);
-    ui.say(&format!("team {} ({})", team.name.as_deref().unwrap_or("?"), team.team_id));
+    if let Some(name) = &team.name {
+        ui.report(Event::Name { name: name.clone(), instead: "(name left out)".into() });
+    }
+    ui.say(&format!("team {}", team_label(&team)));
     let bundle_id = opts.bundle_id.map(str::to_string).unwrap_or_else(|| format!("{}.slashplayed", team.team_id));
     if !crate::kit::valid_bundle_id(&bundle_id) {
         bail!("{bundle_id} isn't a valid bundle ID (letters, digits, and hyphens, separated by dots)");
@@ -557,6 +577,10 @@ fn anisette_url(text: &str) -> Result<String, Report> {
     Ok(url.as_str().trim_end_matches('/').to_string())
 }
 
+fn device_name(d: &DeviceInfo) -> Event {
+    Event::Name { name: d.name.clone(), instead: format!("the {}", d.class) }
+}
+
 /// 2. The device: picked and trusting this computer; and whether Developer Mode is on (if it's off, the device
 ///    is asked to show its switch, and turn_on_developer_mode waits for it at the end).
 async fn device(b: &mut impl Backend, ui: &dyn Frontend) -> Result<(DeviceInfo, bool), Report> {
@@ -568,6 +592,7 @@ async fn device(b: &mut impl Backend, ui: &dyn Frontend) -> Result<(DeviceInfo, 
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     };
+    ui.report(device_name(&d));
     match d.class.as_str() {
         "iPhone" | "iPad" => {}
         "RealityDevice" | "AppleVision" => bail!(
@@ -618,6 +643,7 @@ async fn turn_on_developer_mode(b: &mut impl Backend, ui: &dyn Frontend, mut d: 
             Ok(devices) => match devices.into_iter().find(|x| x.udid == d.udid) {
                 Some(back) => {
                     d = back;
+                    ui.report(device_name(&d));
                     b.developer_mode(&d, false, ui).await.map(Some)
                 }
                 None => Ok(None),
@@ -660,7 +686,7 @@ pub(crate) mod fake {
     }
 
     pub fn team(id: &str) -> DeveloperTeam {
-        DeveloperTeam { name: Some(format!("Team {id}")), team_id: id.into(), r#type: None, status: None }
+        DeveloperTeam { name: Some(format!("Team {id}")), team_id: id.into(), r#type: None, status: None, memberships: None }
     }
 
     pub fn phone(udid: &str, class: &str) -> DeviceInfo {
@@ -686,6 +712,8 @@ pub(crate) mod fake {
         pub two_factor: bool,
         /// The team's certificate limit is hit, with no store for the key: the revoke is asked.
         pub cert_limit: bool,
+        /// The team's certificates are all another tool's, this one: the run ends there.
+        pub foreign_cert: Option<&'static str>,
         /// The first code is wrong: Apple asks again, with its error.
         pub wrong_code: bool,
         /// What the backend was asked, in order.
@@ -706,6 +734,7 @@ pub(crate) mod fake {
                 token: true,
                 two_factor: true,
                 cert_limit: false,
+                foreign_cert: None,
                 wrong_code: false,
                 calls: Arc::default(),
             }
@@ -788,6 +817,10 @@ pub(crate) mod fake {
         }
         async fn provision(&mut self, t: &DeveloperTeam, _: &DeviceInfo, bundle_id: &str, _: &str, ui: &dyn Frontend) -> Result<bool, Report> {
             self.log(format!("provision {} {bundle_id}", t.team_id));
+            if let Some(name) = self.foreign_cert {
+                ui.report(Event::Name { name: name.into(), instead: "another tool's".into() });
+                bail!("the team has all the development certificates Apple allows (\"{name}\")");
+            }
             if self.cert_limit {
                 let oldest = "\"Slashplayed companion\", until 2026-12-01".to_string();
                 ui.confirm_revoke(&CertLimit { certificates: oldest.clone(), oldest }).await?;
@@ -899,6 +932,24 @@ mod tests {
 
     fn opts() -> Options<'static> {
         Options { kit: None, team: None, bundle_id: None, anisette: "https://anisette.example", server_client_info: false }
+    }
+
+    /// Free or paid in the team list, by Apple's answer to listTeams; nothing when it doesn't say.
+    #[test]
+    fn team_label_says_free_or_paid() {
+        let program = |name: &str| {
+            let membership = plist::Dictionary::from_iter([("name".to_string(), plist::Value::from(name))]);
+            Some(plist::Value::Array(vec![membership.into()]))
+        };
+        for (kind, memberships, label) in [
+            ("Individual", program("Xcode Free Provisioning Program"), "Team T1 (T1), free"),
+            ("Individual", program("Apple Developer Program"), "Team T1 (T1), paid"),
+            ("Company/Organization", None, "Team T1 (T1), paid"),
+            ("Individual", None, "Team T1 (T1)"),
+            ("Individual", Some("odd".into()), "Team T1 (T1)"),
+        ] {
+            assert_eq!(team_label(&DeveloperTeam { r#type: Some(kind.into()), memberships, ..team("T1") }), label);
+        }
     }
 
     #[tokio::test(start_paused = true)]

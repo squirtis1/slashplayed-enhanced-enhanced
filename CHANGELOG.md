@@ -8,6 +8,12 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Added
 
+- Two touch-bar layouts per character, for dual spec in Forever: each has its own spells, positions,
+  and looks, and the one for your spec loads when you switch specs. A round Spec button by the Map
+  button switches your spec and its layout together, and can be hidden in the layout editor's
+  Controls tab. The editor's More... page picks a layout by hand or copies one over the other, and
+  /sptouch 1, /sptouch 2, and /sptouch spec work from chat or a macro. Your current layout becomes
+  Layout 1, and Layout 2 starts as a copy of it.
 - MapWise, a world map with terrain, quest, and dungeon layers, downloads for Forever in place of
   OpenMap (a 63 MB download, once).
 - RXP Cozy Sleeping Bag, a RestedXP guide for Forever's Cozy Sleeping Bag quest chain (Horde and
@@ -141,6 +147,9 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Changed
 
+- Forever's touch bars do less work while you play: their buttons redraw when a cooldown, charge,
+  item count, or anything else they show changes, not ten times a second regardless, and only a
+  button you're touching is followed each frame. Cooldown timers count down as before.
 - **Chat** now opens the game's own chat box with the on-screen keyboard, and the quick buttons
   (channels, /commands, and phrases) sit in a row above the keys, which you can swipe sideways. The
   separate chat bar at the top of the screen is gone, and so is the brief keyboard flash and zoom it
@@ -156,9 +165,10 @@ All notable changes to Slashplayed are documented here. The format is based on
   once removed it stays gone. Addons you already have are kept and listed there, with nothing
   downloaded again, and Enhanced's old addon downloads (about half a gigabyte with Forever) are
   deleted. There's no on/off switch any more; remove an addon instead.
-- Everything from the original Slashplayed up to 1.14.0 is in, on top of Enhanced's additions (see its
+- Everything from the original Slashplayed up to 1.15.1 is in, on top of Enhanced's additions (see its
   release notes below), including WireGuard as the loopback VPN now that LocalDevVPN is gone, and
-  retries when Apple's sign-in server is busy. Above all, the iPad or iPhone now runs the game's own program unchanged, so it
+  retries when Apple's sign-in server is busy, and the fix for Apple refusing every sign-in
+  since December 25. Above all, the iPad or iPhone now runs the game's own program unchanged, so it
   installs and updates games with no signing key: a device set up from Windows no longer says it "has
   no signing key to make it with". Run the Windows companion once more with the device plugged in to
   get the new app. Each game also gets the original's addon catalog (Settings > Games > a game >
@@ -219,6 +229,44 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 - OpenMap is no longer one of the starter addons; MapWise takes its place. If you still have it,
   remove it on the Addons page.
+
+## [1.15.1] - 2026-12-26
+
+### Fixed
+
+- Signing in to Apple works again, in the Windows and Linux companion and with **Sign In to Apple…** on your
+  device. Since December 25, Apple refused every sign-in from 1.15.0 and earlier with error -20970, "Your
+  account information was entered incorrectly", even when your Apple ID and password were right. You don't
+  need to change your password. If you see that error now, check your Apple ID for a typo.
+  ([#200](https://github.com/paulstraw/slashplayed/issues/200))
+- Signing in to Apple should now rarely be turned away with error -29004, which Apple had started giving most
+  sign-ins from Slashplayed. If it still happens, Slashplayed keeps trying for up to 3 minutes instead of giving
+  up after six tries, and shows which try it's on.
+  ([#200](https://github.com/paulstraw/slashplayed/issues/200))
+
+## [1.15.0] - 2026-12-24
+
+### Added
+
+- When your Apple ID has more than one team, the Windows and Linux companion now shows which ones are free
+  and which are paid. It also has **Copy Details** after a setup that worked, so you can show which team
+  signed the app in a bug report. What it copies no longer includes your team's or your device's name, which
+  can be your own. ([#188](https://github.com/paulstraw/slashplayed/issues/188))
+
+### Fixed
+
+- Signing in to Apple, in the Windows and Linux companion or with **Sign In to Apple…** on your device, no
+  longer fails when Apple turns it away with error -29004. Apple does this to some sign-ins, seemingly at
+  random, before it even checks your password. Slashplayed now tries again by itself, up to six times,
+  without asking for your password again. If every try is turned away, it tells you so in plain words.
+  ([#188](https://github.com/paulstraw/slashplayed/issues/188))
+- Signing in to Apple no longer waits forever when the third-party server Slashplayed uses for the sign-in
+  doesn't answer. It stops with an error after 30 seconds.
+- Signing in to Apple no longer sends some version details that Apple's sign-in server was answering with an
+  error (503). ([#188](https://github.com/paulstraw/slashplayed/issues/188))
+- With a paid Apple Developer Program team and Slashplayed's own VPN, your device can now renew Slashplayed's
+  signing by itself when only the signing profiles are about to run out. Before, that renewal always failed.
+  When the signing certificate runs out first, which is more common, you still need to run the companion.
 
 ## [1.14.0] - 2026-12-23
 
