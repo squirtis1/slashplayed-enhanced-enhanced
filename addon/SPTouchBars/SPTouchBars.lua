@@ -14,6 +14,7 @@ end
 local MASK = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask"
 local db, header, utility, utilityGroup, panel, switch, controlsHeader
 local extras, refreshSettings = {}, nil
+local specButton, pendingLayout, lastSpec, pendingSpec, layoutStore
 local ownsNearbyInteract, pendingNearbyInteract = false, false
 local updateInteractAction
 local handledQuests, questNPC = {}, nil
@@ -58,12 +59,14 @@ local function defaultUtility(i)
     return { x = 0.5 + (i - (db.utilityCount + 1) / 2) * 62 / w, y = 44 / h, size = 52 }
 end
 local function defaultControl(key)
-    local positions = { interact = {0.72, 0.3}, target = {0.8, 0.22}, switch = {0.94, 0.79}, map = {0.82, 0.86} }
+    local positions = { interact = {0.72, 0.3}, target = {0.8, 0.22}, switch = {0.94, 0.79}, map = {0.82, 0.86},
+                        spec = {0.78, 0.86} }
     local config = { x = positions[key][1], y = positions[key][2],
-                     size = key == "map" and 44 or key == "switch" and 56 or 64, enabled = true }
-    if key == "map" and Minimap and Minimap:GetLeft() and Minimap:GetBottom() then
+                     size = (key == "map" or key == "spec") and 44 or key == "switch" and 56 or 64, enabled = true }
+    -- Map starts just outside the minimap, and the spec button just left of Map.
+    if (key == "map" or key == "spec") and Minimap and Minimap:GetLeft() and Minimap:GetBottom() then
         local scale = Minimap:GetEffectiveScale() / UIParent:GetEffectiveScale()
-        config.x = (Minimap:GetLeft() * scale - 30) / UIParent:GetWidth()
+        config.x = (Minimap:GetLeft() * scale - (key == "map" and 30 or 84)) / UIParent:GetWidth()
         config.y = (Minimap:GetBottom() * scale + 24) / UIParent:GetHeight()
     end
     return config
@@ -149,7 +152,7 @@ local function loadSettings()
     layout.spacing = number(layout.spacing, 10, 0, 48)
     layout.vertical = layout.vertical == true
     if type(db.controls) ~= "table" then db.controls = {} end
-    for _, key in ipairs({ "interact", "target", "switch", "map" }) do
+    for _, key in ipairs({ "interact", "target", "switch", "map", "spec" }) do
         local fallback = defaultControl(key)
         local config = type(db.controls[key]) == "table" and db.controls[key] or fallback
         config.x = number(config.x, fallback.x, 0, 1)
@@ -887,6 +890,7 @@ apply = function()
         position(button)
         button:SetShown(db.controls[button.index].enabled)
     end
+    if specButton then specButton.stateLabel:SetText(layoutStore().active) end
     updateInteractAction()
     updateNearbyInteraction()
     extras[2]:SetAttribute("available", true)
@@ -950,10 +954,121 @@ local function copySettings(value)
     for key, entry in pairs(value) do result[key] = copySettings(entry) end
     return result
 end
+-- Two layouts per character, for dual spec. SPTouchBarsDB is always the one in use, so everything
+-- above reads and saves it as before; SPTouchBarsLayouts (also per character) keeps the other one, which
+-- number is active, and whether the layout follows the spec. The other layout is held only there, never
+-- shared with SPTouchBarsDB, since each saved variable is written out on its own and a table in both
+-- would come back as two. The account-wide grid is reattached by loadSettings either way.
+layoutStore = function()
+    if type(SPTouchBarsLayouts) ~= "table" then SPTouchBarsLayouts = {} end
+    local store = SPTouchBarsLayouts
+    store.active = store.active == 2 and 2 or 1
+    store.followSpec = store.followSpec ~= false
+    if type(store.other) ~= "table" then store.other = nil end
+    return store
+end
+-- Puts layout n in use: the current one goes to the store, and the other (a copy of the current one,
+-- the first time) comes out. Out of combat only, since it moves and reassigns secure buttons; asked
+-- for in combat, it waits for the combat's end.
+local function useLayout(n, quiet)
+    local store = layoutStore()
+    if n ~= 1 and n ~= 2 or n == store.active then pendingLayout = nil; return end
+    if not initialized or InCombatLockdown() then pendingLayout = n; return end
+    pendingLayout = nil
+    local current = SPTouchBarsDB
+    SPTouchBarsDB = store.other or copySettings(current)
+    store.other, store.active = current, n
+    loadSettings()
+    header:SetAttribute("bank", db.bank)
+    if editing then editSnapshot, editPage, selected = copySettings(db), db.bank, nil end
+    apply()
+    if not quiet then say("Layout " .. n .. ".") end
+end
+local function copyToOtherLayout()
+    local store = layoutStore()
+    store.other = copySettings(db)
+    say("Copied Layout " .. store.active .. " to Layout " .. (3 - store.active) .. ".")
+end
+-- A protected-call wrapper for the talent API, which differs between clients: a function this client
+-- lacks, or one that errors, answers nil instead of breaking the button.
+local function call(fn, ...)
+    if type(fn) ~= "function" then return end
+    local results = { pcall(fn, ...) }
+    if results[1] then return unpack(results, 2) end
+end
+-- Dual spec comes in two shapes, and a client may have either: two spec groups (Forever's, as its
+-- talent window has them: GetNumSpecGroups and C_SpecializationInfo's Get/SetActiveSpecGroup, switched
+-- with a cast that ends in ACTIVE_TALENT_GROUP_CHANGED; older clients name them talent groups), or
+-- saved talent loadouts (the retail talent system, switched by loading one).
+local function specInfo() return C_SpecializationInfo or {} end
+local function specGroups()
+    local count = call(GetNumSpecGroups) or call(specInfo().GetNumSpecGroups) or call(GetNumTalentGroups)
+    local active = call(specInfo().GetActiveSpecGroup) or call(GetActiveSpecGroup) or call(GetActiveTalentGroup)
+    if type(count) == "number" and count >= 2 and (active == 1 or active == 2) then return active end
+end
+local function loadouts()
+    if not C_ClassTalents then return end
+    local specID = PlayerUtil and call(PlayerUtil.GetCurrentSpecID)
+    if not specID and GetSpecialization then specID = call(GetSpecializationInfo, call(GetSpecialization)) end
+    local ids = call(C_ClassTalents.GetConfigIDsBySpecID, specID)
+    if type(ids) ~= "table" or #ids < 2 then return end
+    local current = call(C_ClassTalents.GetLastSelectedSavedConfigID, specID)
+    for i = 1, 2 do if ids[i] == current then return i, ids, specID end end
+    return nil, ids, specID
+end
+-- The active spec, 1 or 2, or nil when there's no second one (or a third loadout is loaded).
+local function activeSpec()
+    return specGroups() or (loadouts())
+end
+-- The layout follows a change of spec, however it was made, when Follow spec is on, and always after
+-- the spec button. Only a change counts, so picking the other layout by hand stays put until the spec
+-- itself changes, whatever talent event comes in between.
+local function specChanged()
+    local spec = activeSpec()
+    if not spec or spec == lastSpec then return end
+    lastSpec = spec
+    if layoutStore().followSpec or pendingSpec == spec then useLayout(spec) end
+    pendingSpec = nil
+end
+-- The spec button: switches to the other spec, and the layout follows once the game has made the switch.
+-- With no second spec to find, it switches only the layout, so the button is still of use.
+local function switchSpec()
+    if InCombatLockdown() then say("Switch specs after combat."); return end
+    local target = 3 - (activeSpec() or layoutStore().active)
+    if specGroups() then
+        -- The setter that matches the client's getters; it returns nothing, so the talent event that
+        -- follows (or doesn't, if the cast is interrupted) settles whether the layout moves.
+        local set = specInfo().SetActiveSpecGroup or SetActiveSpecGroup or SetActiveTalentGroup
+        if type(set) ~= "function" or not pcall(set, target) then
+            say("The game didn't switch specs. Try again out of combat, or from the talent window.")
+            return
+        end
+        pendingSpec = target
+        say("Switching to spec " .. target .. "...")
+        return
+    end
+    local _, ids, specID = loadouts()
+    if ids and ids[target] then
+        pendingSpec = target
+        local result = call(C_ClassTalents.LoadConfig, ids[target], true)
+        call(C_ClassTalents.UpdateLastSelectedSavedConfigID, specID, ids[target])
+        if Enum and Enum.LoadConfigResult and result == Enum.LoadConfigResult.Error then
+            pendingSpec = nil
+            say("The game didn't switch talents. Try again out of combat, or from the talent window.")
+            return
+        end
+        say("Switching to spec " .. target .. "...")
+        -- A loadout that needed no change sends no talent event; check once it has had a moment.
+        if C_Timer and C_Timer.After then C_Timer.After(1, specChanged) end
+        return
+    end
+    say("No second spec found, so only the layout switches. Set up dual spec first to switch both.")
+    useLayout(3 - layoutStore().active)
+end
 local function resetPositions()
     for i = 1, MAX_BUTTONS do db.spells[i] = defaultSpell(i) end
     db.utilityLayout = { x = 0.5, y = 44 / UIParent:GetHeight(), size = 52, rows = 1, spacing = 10 }
-    for _, key in ipairs({ "interact", "target", "switch", "map" }) do
+    for _, key in ipairs({ "interact", "target", "switch", "map", "spec" }) do
         local enabled = db.controls[key].enabled
         db.controls[key] = defaultControl(key)
         db.controls[key].enabled = enabled
@@ -1115,9 +1230,10 @@ local function createPanel()
         function() return db.utilityLayout.spacing end, function(value) db.utilityLayout.spacing = value end)
     links(utilityPage, 276)
     label(utilityPage, "Drag any utility icon to move the whole bar.\nVertical stacks the buttons top to bottom.", 16, -324)
-    local controlsPage = page("Controls", 476)
+    local controlsPage = page("Controls", 520)
     local controlButtons = {}
-    for i, info in ipairs({ {"map", "Map", 4}, {"interact", "Interact", 1}, {"target", "Target", 2}, {"switch", "Set arrows", 3} }) do
+    for i, info in ipairs({ {"map", "Map", 4}, {"spec", "Spec", 5}, {"interact", "Interact", 1}, {"target", "Target", 2},
+                            {"switch", "Set arrows", 3} }) do
         local key, index = info[1], info[3]
         controlButtons[key] = button(controlsPage, "Select" .. key, info[2], 16, (i - 1) * 44, 220, function()
             selected = extras[index]; selectionVisuals(); refreshPanel()
@@ -1125,15 +1241,15 @@ local function createPanel()
         toggle(controlsPage, "Enable" .. key, "", (i - 1) * 44,
             function() return db.controls[key].enabled end, function(value) db.controls[key].enabled = value end)
     end
-    toggle(controlsPage, "EnableZoom", "Zoom slider", 176,
+    toggle(controlsPage, "EnableZoom", "Zoom slider", 220,
         function() return db.zoom.enabled end, function(value) db.zoom.enabled = value end)
-    range(controlsPage, "ControlSize", "Selected control size", 236, 44, 140, 4,
+    range(controlsPage, "ControlSize", "Selected control size", 280, 44, 140, 4,
         function() return selected and selected.kind == "controls" and configFor(selected).size or nil end,
         function(value) if selected then configFor(selected).size = value end end)
-    range(controlsPage, "ZoomWidth", "Zoom slider length", 304, 80, 320, 10,
+    range(controlsPage, "ZoomWidth", "Zoom slider length", 348, 80, 320, 10,
         function() return db.zoom.width end, function(value) db.zoom.width = value end)
-    button(controlsPage, "ControlAppearance", "Border & glow", 16, 372, 288, function() navigate("appearance") end)
-    label(controlsPage, "Tap a name to select, or toggle On / Off.\nDrag the selected control, or the zoom\nslider, in the game.", 16, -420)
+    button(controlsPage, "ControlAppearance", "Border & glow", 16, 416, 288, function() navigate("appearance") end)
+    label(controlsPage, "Tap a name to select, or toggle On / Off.\nDrag the selected control, or the zoom\nslider, in the game.", 16, -464)
     local appearance = page("Appearance", 504)
     button(appearance, "AppearanceBack", "< Back to layout", 16, 0, 288, function() navigate("layout") end)
     local appearanceLabel = label(appearance, "", 16, -52)
@@ -1165,7 +1281,7 @@ local function createPanel()
     toggle(visibility, "HideEmpty", "Hide empty in play", 92, function() return visibleGroup().hideEmpty end,
         function(value) visibleGroup().hideEmpty = value end)
     label(visibility, "Edit layout reveals your configured slots.\nPreview shows how they look during play.", 16, -148)
-    local more = page("More", 344)
+    local more = page("More", 520)
     button(more, "MoreBack", "< Back to layout", 16, 0, 288, function() navigate("layout") end)
     local layerButtons = {}
     for i, key in ipairs({ "ctrl", "alt", "shift" }) do
@@ -1201,7 +1317,37 @@ local function createPanel()
         disarmReset()
         resetPositions()
     end)
-    label(more, "Undo restores this editing session, including\nassignments. Done keeps your changes.", 16, -280)
+    -- The two layouts (useLayout): pick one, let it follow the spec, or copy this one over the other,
+    -- which asks for a second tap like Reset positions.
+    local layoutButtons = {}
+    for n = 1, 2 do
+        layoutButtons[n] = button(more, "Layout" .. n, "Layout " .. n, 16 + (n - 1) * 148, 284, 140, function()
+            useLayout(n)
+        end)
+    end
+    local followButton = button(more, "FollowSpec", "", 16, 328, 288, function()
+        local store = layoutStore(); store.followSpec = not store.followSpec; refreshPanel()
+    end)
+    local copyButton, copyArmed, copyGen = nil, false, 0
+    local function copyLabel() return "Copy to Layout " .. (3 - layoutStore().active) end
+    local function disarmCopy()
+        copyArmed, copyGen = false, copyGen + 1
+        copyButton:SetText(copyLabel()); copyButton.chosen = false; copyButton.paint(false)
+    end
+    copyButton = button(more, "CopyLayout", "", 16, 372, 288, function()
+        if not copyArmed then
+            copyArmed, copyGen = true, copyGen + 1
+            copyButton:SetText("Tap again to replace Layout " .. (3 - layoutStore().active))
+            copyButton.chosen = true; copyButton.paint(false)
+            local gen = copyGen
+            if C_Timer and C_Timer.After then C_Timer.After(4, function() if copyGen == gen then disarmCopy() end end) end
+            return
+        end
+        disarmCopy()
+        copyToOtherLayout()
+    end)
+    label(more, "Each spec can have its own layout: spells,\npositions, and looks. The Spec button\nswitches both.", 16, -420)
+    label(more, "Undo restores this editing session, including\nassignments. Done keeps your changes.", 16, -476)
     local undo = editorButton(panel, "SPTouchBarsEditorUndo", "Undo", 16, 0, 80, function()
         if not editSnapshot then return end
         if ColorPickerFrame then ColorPickerFrame:Hide() end
@@ -1215,9 +1361,15 @@ local function createPanel()
     refreshPanel = function()
         local nextGroup = selected and selected.kind == "controls" and "controls" or selected and selected.kind or group
         if nextGroup ~= group then group, section = nextGroup, "layout" end
-        local names = { interact = "Interact", target = "Target", switch = "Set arrows", map = "Map" }
+        local names = { interact = "Interact", target = "Target", switch = "Set arrows", map = "Map", spec = "Spec" }
         local name = group == "utility" and "Utility bar" or group == "controls" and names[selected and selected.index] or selected and ("Spell " .. selected.index)
         selectionLabel:SetText(name and (name .. " selected") or "Tap a control to select")
+        local store = layoutStore()
+        title:SetText("Touch bars: Layout " .. store.active)
+        for n, widget in ipairs(layoutButtons) do widget.chosen = store.active == n; widget.paint(false) end
+        followButton:SetText(store.followSpec and "Follow my spec: on" or "Follow my spec: off")
+        followButton.chosen = store.followSpec; followButton.paint(false)
+        if not copyArmed then copyButton:SetText(copyLabel()) end
         previewButton:SetText(previewing and "Edit" or "Preview")
         previewButton.chosen = previewing; previewButton.paint(false)
         local active = pages[section == "layout" and (group == "spells" and "Spells" or group == "utility" and "Utility" or "Controls")
@@ -1576,6 +1728,25 @@ local function initialize()
     map:SetScript("OnClick", function()
         if not editing then ToggleWorldMap() end
     end)
+    -- The spec button: the other spec, and its layout with it (switchSpec). A plain button like Map,
+    -- since it calls the game's talent functions, which no secure action covers; the number is the
+    -- layout in use.
+    specButton = roundControl("SPTouchBarsSpec", controlsHeader, "spec")
+    extras[5] = specButton
+    specButton.icon = specButton:CreateTexture(nil, "ARTWORK")
+    specButton.icon:SetPoint("TOPLEFT", 6, -6)
+    specButton.icon:SetPoint("BOTTOMRIGHT", -6, 6)
+    specButton.icon:SetTexture("Interface\\Icons\\Ability_DualWield")
+    specButton.icon:SetVertexColor(0.5, 0.5, 0.5)  -- dimmed under the number
+    maskIcon(specButton)
+    specButton.stateLabel = specButton:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    specButton.stateLabel:SetPoint("CENTER")
+    specButton.stateLabel:SetShadowColor(0, 0, 0, 1)
+    specButton.stateLabel:SetShadowOffset(1, -1)
+    specButton:RegisterForClicks("LeftButtonUp")
+    specButton:SetScript("OnClick", function()
+        if not editing then switchSpec() end
+    end)
     switch:RegisterForClicks("LeftButtonUp")
     SecureHandlerSetFrameRef(switch, "header", header)
     switch:SetAttribute("_onclick", [[
@@ -1621,6 +1792,8 @@ local function initialize()
     RegisterStateDriver(controlsHeader, "combat", "[combat]1;0")
     apply()
     say("Ready. Settings > AddOns > SPTouchBars, or /sptouch, to edit your layout.")
+    if pendingLayout then useLayout(pendingLayout) end
+    specChanged()
 end
 
 local events = CreateFrame("Frame")
@@ -1637,6 +1810,13 @@ events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("UI_SCALE_CHANGED")
 events:RegisterEvent("DISPLAY_SIZE_CHANGED")
+-- A change of spec, in either of the game's dual-spec shapes (specChanged), heard by its own frame.
+local specEvents = CreateFrame("Frame")
+for _, event in ipairs({ "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "PLAYER_TALENT_UPDATE",
+                         "TRAIT_CONFIG_UPDATED", "TRAIT_CONFIG_LIST_UPDATED", "PLAYER_ENTERING_WORLD" }) do
+    pcall(specEvents.RegisterEvent, specEvents, event)
+end
+specEvents:SetScript("OnEvent", function() if initialized then specChanged() end end)
 events:SetScript("OnEvent", function(_, event, name, questID)
     if event == "ADDON_LOADED" and name ~= "Blizzard_GamepadActionBars" then return end
     if event == "QUEST_ACCEPTED" and (questID or name) then handledQuests[questID or name] = "accepted"
@@ -1653,6 +1833,7 @@ events:SetScript("OnEvent", function(_, event, name, questID)
     elseif event == "PLAYER_LOGIN" then initialize()
     elseif event == "PLAYER_REGEN_ENABLED" then
         if pendingInit then pendingInit = false; initialize() end
+        if initialized and pendingLayout then useLayout(pendingLayout) end  -- applies, too
         if initialized then apply() end
     elseif event == "PLAYER_REGEN_DISABLED" and initialized then
         -- Protected click attributes are restored by the secure combat state driver, not this event.
@@ -1712,6 +1893,15 @@ SlashCmdList.SPTOUCHBARS = function(message)
     if initialized and message and message:lower():match("^%s*status%s*$") then
         say("Nearby interaction mode: " .. (C_CVar.GetCVar("SoftTargetInteract") or "unavailable")
             .. "; native Interact: " .. (nativeInteract() and "ready" or "missing"))
+        return
+    end
+    local word = message and message:lower():match("^%s*(%S+)%s*$")
+    if initialized and (word == "1" or word == "2") then
+        if InCombatLockdown() then say("Layout " .. word .. " after combat.") end
+        useLayout(tonumber(word))
+        return
+    elseif initialized and word == "spec" then
+        switchSpec()
         return
     end
     if initialized then setEditing(not editing)

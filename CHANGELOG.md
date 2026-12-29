@@ -8,6 +8,12 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Added
 
+- Two touch-bar layouts per character, for dual spec in Forever: each has its own spells, positions,
+  and looks, and the one for your spec loads when you switch specs. A round Spec button by the Map
+  button switches your spec and its layout together, and can be hidden in the layout editor's
+  Controls tab. The editor's More... page picks a layout by hand or copies one over the other, and
+  /sptouch 1, /sptouch 2, and /sptouch spec work from chat or a macro. Your current layout becomes
+  Layout 1, and Layout 2 starts as a copy of it.
 - MapWise, a world map with terrain, quest, and dungeon layers, downloads for Forever in place of
   OpenMap (a 63 MB download, once).
 - RXP Cozy Sleeping Bag, a RestedXP guide for Forever's Cozy Sleeping Bag quest chain (Horde and

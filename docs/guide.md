@@ -237,6 +237,16 @@ builds update the addon while keeping your saved layout. Disable it in WoW's Add
 the standard bars.
 ## Addons
 
+**Two layouts for dual spec.** Each character has **Layout 1** and **Layout 2**, each a whole touch-bar
+setup: its spells, positions, sizes, and looks. Your existing setup is Layout 1, and Layout 2 starts as a
+copy of it. With **Follow my spec** on (**More...** in the editor), Layout 1 goes with your first spec and
+Layout 2 with your second, however you switch. The round **Spec** button, left of **Map**, switches your
+spec, and the layout follows once the switch finishes; its number is the layout in use. The **Controls** tab
+hides or shows it. **More...** also picks a layout by hand and copies this one over the other (tap twice),
+and `/sptouch 1`, `/sptouch 2`, and `/sptouch spec` do the same from chat or a macro. Neither switches in
+combat: a layout asked for in combat comes when the combat ends. With no second spec, the Spec button
+switches only the layout.
+
 **Settings > Games > a game > Addons** (the gear on the start screen) lists the addons in its
 `Interface/AddOns/` folder:
 
