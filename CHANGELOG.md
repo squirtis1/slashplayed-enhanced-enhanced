@@ -8,6 +8,8 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Added
 
+- A round Bags button for Forever's touch bars, left of Spec: it opens and closes your bags, in
+  combat too, and moves, resizes, and hides like Map (the layout editor's Controls tab).
 - Two touch-bar layouts per character, for dual spec in Forever: each has its own spells, positions,
   and looks, and the one for your spec loads when you switch specs. A round Spec button by the Map
   button switches your spec and its layout together, and can be hidden in the layout editor's

@@ -60,13 +60,15 @@ local function defaultUtility(i)
 end
 local function defaultControl(key)
     local positions = { interact = {0.72, 0.3}, target = {0.8, 0.22}, switch = {0.94, 0.79}, map = {0.82, 0.86},
-                        spec = {0.78, 0.86} }
+                        spec = {0.78, 0.86}, bags = {0.74, 0.86} }
     local config = { x = positions[key][1], y = positions[key][2],
-                     size = (key == "map" or key == "spec") and 44 or key == "switch" and 56 or 64, enabled = true }
-    -- Map starts just outside the minimap, and the spec button just left of Map.
-    if (key == "map" or key == "spec") and Minimap and Minimap:GetLeft() and Minimap:GetBottom() then
+                     size = (key == "map" or key == "spec" or key == "bags") and 44 or key == "switch" and 56 or 64,
+                     enabled = true }
+    -- Map starts just outside the minimap, the spec button just left of Map, and Bags left of that.
+    local offsets = { map = 30, spec = 84, bags = 138 }
+    if offsets[key] and Minimap and Minimap:GetLeft() and Minimap:GetBottom() then
         local scale = Minimap:GetEffectiveScale() / UIParent:GetEffectiveScale()
-        config.x = (Minimap:GetLeft() * scale - (key == "map" and 30 or 84)) / UIParent:GetWidth()
+        config.x = (Minimap:GetLeft() * scale - offsets[key]) / UIParent:GetWidth()
         config.y = (Minimap:GetBottom() * scale + 24) / UIParent:GetHeight()
     end
     return config
@@ -152,7 +154,7 @@ local function loadSettings()
     layout.spacing = number(layout.spacing, 10, 0, 48)
     layout.vertical = layout.vertical == true
     if type(db.controls) ~= "table" then db.controls = {} end
-    for _, key in ipairs({ "interact", "target", "switch", "map", "spec" }) do
+    for _, key in ipairs({ "interact", "target", "switch", "map", "spec", "bags" }) do
         local fallback = defaultControl(key)
         local config = type(db.controls[key]) == "table" and db.controls[key] or fallback
         config.x = number(config.x, fallback.x, 0, 1)
@@ -1068,7 +1070,7 @@ end
 local function resetPositions()
     for i = 1, MAX_BUTTONS do db.spells[i] = defaultSpell(i) end
     db.utilityLayout = { x = 0.5, y = 44 / UIParent:GetHeight(), size = 52, rows = 1, spacing = 10 }
-    for _, key in ipairs({ "interact", "target", "switch", "map", "spec" }) do
+    for _, key in ipairs({ "interact", "target", "switch", "map", "spec", "bags" }) do
         local enabled = db.controls[key].enabled
         db.controls[key] = defaultControl(key)
         db.controls[key].enabled = enabled
@@ -1230,9 +1232,9 @@ local function createPanel()
         function() return db.utilityLayout.spacing end, function(value) db.utilityLayout.spacing = value end)
     links(utilityPage, 276)
     label(utilityPage, "Drag any utility icon to move the whole bar.\nVertical stacks the buttons top to bottom.", 16, -324)
-    local controlsPage = page("Controls", 520)
+    local controlsPage = page("Controls", 564)
     local controlButtons = {}
-    for i, info in ipairs({ {"map", "Map", 4}, {"spec", "Spec", 5}, {"interact", "Interact", 1}, {"target", "Target", 2},
+    for i, info in ipairs({ {"map", "Map", 4}, {"spec", "Spec", 5}, {"bags", "Bags", 6}, {"interact", "Interact", 1}, {"target", "Target", 2},
                             {"switch", "Set arrows", 3} }) do
         local key, index = info[1], info[3]
         controlButtons[key] = button(controlsPage, "Select" .. key, info[2], 16, (i - 1) * 44, 220, function()
@@ -1241,15 +1243,15 @@ local function createPanel()
         toggle(controlsPage, "Enable" .. key, "", (i - 1) * 44,
             function() return db.controls[key].enabled end, function(value) db.controls[key].enabled = value end)
     end
-    toggle(controlsPage, "EnableZoom", "Zoom slider", 220,
+    toggle(controlsPage, "EnableZoom", "Zoom slider", 264,
         function() return db.zoom.enabled end, function(value) db.zoom.enabled = value end)
-    range(controlsPage, "ControlSize", "Selected control size", 280, 44, 140, 4,
+    range(controlsPage, "ControlSize", "Selected control size", 324, 44, 140, 4,
         function() return selected and selected.kind == "controls" and configFor(selected).size or nil end,
         function(value) if selected then configFor(selected).size = value end end)
-    range(controlsPage, "ZoomWidth", "Zoom slider length", 348, 80, 320, 10,
+    range(controlsPage, "ZoomWidth", "Zoom slider length", 392, 80, 320, 10,
         function() return db.zoom.width end, function(value) db.zoom.width = value end)
-    button(controlsPage, "ControlAppearance", "Border & glow", 16, 416, 288, function() navigate("appearance") end)
-    label(controlsPage, "Tap a name to select, or toggle On / Off.\nDrag the selected control, or the zoom\nslider, in the game.", 16, -464)
+    button(controlsPage, "ControlAppearance", "Border & glow", 16, 460, 288, function() navigate("appearance") end)
+    label(controlsPage, "Tap a name to select, or toggle On / Off.\nDrag the selected control, or the zoom\nslider, in the game.", 16, -508)
     local appearance = page("Appearance", 504)
     button(appearance, "AppearanceBack", "< Back to layout", 16, 0, 288, function() navigate("layout") end)
     local appearanceLabel = label(appearance, "", 16, -52)
@@ -1361,7 +1363,7 @@ local function createPanel()
     refreshPanel = function()
         local nextGroup = selected and selected.kind == "controls" and "controls" or selected and selected.kind or group
         if nextGroup ~= group then group, section = nextGroup, "layout" end
-        local names = { interact = "Interact", target = "Target", switch = "Set arrows", map = "Map", spec = "Spec" }
+        local names = { interact = "Interact", target = "Target", switch = "Set arrows", map = "Map", spec = "Spec", bags = "Bags" }
         local name = group == "utility" and "Utility bar" or group == "controls" and names[selected and selected.index] or selected and ("Spell " .. selected.index)
         selectionLabel:SetText(name and (name .. " selected") or "Tap a control to select")
         local store = layoutStore()
@@ -1746,6 +1748,20 @@ local function initialize()
     specButton:RegisterForClicks("LeftButtonUp")
     specButton:SetScript("OnClick", function()
         if not editing then switchSpec() end
+    end)
+    -- Bags: every bag open or closed, as the B key does (a bag addon like Bagnon takes it over the same way).
+    -- A plain button: bags aren't protected, so it works in combat too.
+    local bags = roundControl("SPTouchBarsBags", controlsHeader, "bags")
+    extras[6] = bags
+    bags.icon = bags:CreateTexture(nil, "ARTWORK")
+    bags.icon:SetPoint("TOPLEFT", 6, -6)
+    bags.icon:SetPoint("BOTTOMRIGHT", -6, 6)
+    bags.icon:SetTexture("Interface\\Icons\\INV_Misc_Bag_08")
+    maskIcon(bags)
+    bags:RegisterForClicks("LeftButtonUp")
+    bags:SetScript("OnClick", function()
+        if editing then return end
+        if ToggleAllBags then ToggleAllBags() elseif ToggleBackpack then ToggleBackpack() end
     end)
     switch:RegisterForClicks("LeftButtonUp")
     SecureHandlerSetFrameRef(switch, "header", header)

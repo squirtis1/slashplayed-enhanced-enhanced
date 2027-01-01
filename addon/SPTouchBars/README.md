@@ -199,6 +199,12 @@ The addon ships the antialiased `SPTouchBars.tga`; `art/cycle.svg` is the editab
 `python3 art/build_cycle.py` regenerates both from shared geometry (requires Pillow). **Set arrows: on/off** can hide this control separately.
 Turn a disabled standalone control back on in Settings before editing it.
 
+### Bags
+
+The round **Bags** button, left of Spec, opens and closes every bag as the B key does (`ToggleAllBags`, which
+a bag addon like Bagnon takes over). Bags aren't protected, so it's a plain button and works in combat. It
+moves, resizes, and hides like Map, from the Controls tab.
+
 ### Two layouts and the Spec button
 
 Each character keeps two whole layouts, **Layout 1** and **Layout 2**: spell assignments on every layer,
