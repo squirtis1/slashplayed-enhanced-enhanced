@@ -208,6 +208,21 @@ static void sp_test_keyboard_taps(SPInputView *view) {
     sp_test_check([sp_chat_with_channel(@"/w Name hi", @"/w") isEqualToString:@"/w Name hi"], @"The same channel keeps a whisper's name.");
     sp_test_check([sp_chat_with_channel(@"/w Name hi", @"/p") isEqualToString:@"/p hi"], @"Leaving a whisper drops its name too.");
     sp_test_check([sp_chat_with_channel(@"", @"/s") isEqualToString:@"/s "], @"A channel on an empty line is its command and a space.");
+    // The favorites take two rows at most with More after them, which opens every preset; nothing scrolls.
+    {
+        CGFloat w[40]; SPChipSpot spots[40], more; int rows;
+        for (int i = 0; i < 40; i++) w[i] = 60;
+        int shown = sp_chip_flow(w, 40, 64, 654, 2, spots, &more, &rows);
+        sp_test_check(shown == 18 && rows == 2 && more.row == 1 && more.x + 64 <= 654 && spots[shown - 1].row == 1,
+                      @"The favorites fill two rows and More ends the second.");
+        shown = sp_chip_flow(w, 5, 64, 654, 2, spots, &more, &rows);
+        sp_test_check(shown == 5 && rows == 1 && more.row == 0 && more.x == 330, @"Favorites that fit keep More just after them.");
+        shown = sp_chip_flow(w, 40, 0, 654, INT_MAX, spots, &more, &rows);
+        sp_test_check(shown == 40 && rows == 4 && more.row < 0, @"The grid shows every preset in as many rows as they need.");
+        sp_test_check(sp_chip_bar_height(2) == 80 && sp_chip_bar_height(0) == 44, @"The bar grows with the rows.");
+        sp_test_check([sp_chat_quick_items() containsObject:@"peace"] && [sp_chat_quick_items() containsObject:@"<3"],
+                      @"The presets include the favorites.");
+    }
     [sp_events removeAllObjects];
     sp_chat_paste();
     sp_test_check(sp_events.count >= 3 && ((SPEvent *)sp_events[1])->keyCode == sp_hid_to_mac[0x19] &&

@@ -208,6 +208,8 @@ Settings = {
 }
 local mapToggles = 0
 function ToggleWorldMap() mapToggles = mapToggles + 1 end
+bagToggles = 0
+function ToggleAllBags() bagToggles = bagToggles + 1 end
 Minimap = CreateFrame("Frame", "Minimap", UIParent)
 function Minimap:GetLeft() return 1200 end
 function Minimap:GetBottom() return 580 end
@@ -1041,7 +1043,21 @@ check(SPTouchBarsMap.x == 1000 and SPTouchBarsMap.w == 48, "map moves and resize
 click(control("Map: on"))
 check(not SPTouchBarsMap.shown and SPTouchBarsInteract.shown, "map has its own visibility switch")
 click(control("Map: off"))
+-- Bags: a round button left of Spec that opens and closes every bag, even in combat, with its own switch.
+check(SPTouchBarsBags.shown and SPTouchBarsBags.icon.mask and SPTouchBarsBags.w == 44
+      and SPTouchBarsBags.x < SPTouchBarsSpec.x, "Bags is a round button left of Spec")
+click(SPTouchBarsBags)
+check(bagToggles == 1, "Bags opens the bags")
+click(control("Edit layout")); click(SPTouchBarsBags)
+check(bagToggles == 1 and SPTouchBarsBags.active.shown, "editing selects Bags without opening them")
+click(SPTouchBarsTabcontrols); click(SPTouchBarsEditorEnablebags)
+check(not SPTouchBarsDB.controls.bags.enabled and not SPTouchBarsBags:IsShown(), "Bags has its own visibility switch")
+click(SPTouchBarsEditorEnablebags)
+click(control("Done"))
+check(SPTouchBarsBags:IsShown(), "and shows again")
 combat = true; updateDrivers(); event("PLAYER_REGEN_DISABLED")
+click(SPTouchBarsBags)
+check(bagToggles == 2, "Bags works in combat")
 click(SPTouchBarsMap)
 check(mapToggles == beforeMap + 3, "map still delegates to native UI during combat")
 combat = false; updateDrivers(); event("PLAYER_REGEN_ENABLED")
@@ -1324,4 +1340,4 @@ check(not SPTouchBarsDB.controls.spec.enabled and not SPTouchBarsSpec:IsShown(),
 click(SPTouchBarsEditorEnablespec)
 click(SPTouchBarsEditorDone)
 check(SPTouchBarsSpec:IsShown(), "and shown again")
-print("SPTouchBars: ok (native selection inspector, sliders, safe preview, session Undo, independent appearance/glow, secure empty-slot and bar visibility, map control, transparent arrows, quest steps, manual rewards, press feedback, modifier layers, utility spacing, private assignments, native/pet bars, combat, persistence, zoom slider, event-driven redraws, dual-spec layouts)")
+print("SPTouchBars: ok (native selection inspector, sliders, safe preview, session Undo, independent appearance/glow, secure empty-slot and bar visibility, map control, transparent arrows, quest steps, manual rewards, press feedback, modifier layers, utility spacing, private assignments, native/pet bars, combat, persistence, zoom slider, event-driven redraws, dual-spec layouts, bags button)")

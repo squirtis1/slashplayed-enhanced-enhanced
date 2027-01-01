@@ -284,13 +284,109 @@ static SPTextRange *sp_kb_range(NSRange r) {
 
 static SPKeyboardView *sp_kb_view;
 
+// Chat's quick buttons flow into rows, never a line that scrolls. A sideways scroll in the bar froze the
+// game's touches on an iPhone (a player's report, as the old Chat bar's swiped line did before its chips
+// wrapped into rows), while taps never have: a scroll's pan, bounce, and deceleration are frame-paced
+// animations, like the Liquid Glass press below, and under the shared main thread (spuikit.m) that path can
+// hold every touch after it. Two places use them: the bar over the keys, with the favorites (channels and a
+// few picks) in at most two rows and More last, which swaps the letters for every preset (the grid, an
+// input view of our own, with ABC to swap back and Send). Plain C, so the test can check the arithmetic.
+typedef struct { CGFloat x; int row; } SPChipSpot;
+static const CGFloat sp_chip_h = 30, sp_chip_gap = 6, sp_chip_pad = 7;
+// Places n chips of widths w (each already at most width) left to right, wrapping at width. With more_w > 0,
+// only max_rows rows are used and a More key of that width goes after the last chip shown (dropping chips
+// until it fits); *more is where it goes (row -1 with no More). Returns how many of the first chips show;
+// *rows, the rows used.
+static int sp_chip_flow(const CGFloat *w, int n, CGFloat more_w, CGFloat width, int max_rows, SPChipSpot *spots,
+                        SPChipSpot *more, int *rows) {
+    CGFloat x = 0; int row = 0;
+    for (int i = 0; i < n; i++) {
+        if (x > 0 && x + w[i] > width) { x = 0; row++; }
+        spots[i] = (SPChipSpot){x, row};
+        x += w[i] + sp_chip_gap;
+    }
+    if (more_w <= 0) { *more = (SPChipSpot){0, -1}; *rows = n ? row + 1 : 0; return n; }
+    int k = 0;
+    while (k < n && spots[k].row < max_rows) k++;
+    for (;; k--) {
+        SPChipSpot m = {0, 0};
+        if (k > 0) {
+            m = (SPChipSpot){spots[k - 1].x + w[k - 1] + sp_chip_gap, spots[k - 1].row};
+            if (m.x + more_w > width) m = (SPChipSpot){0, m.row + 1};
+        }
+        if (k == 0 || m.row < max_rows) { *more = m; *rows = m.row + 1; return k; }
+    }
+}
+static CGFloat sp_chip_bar_height(int rows) {
+    return MAX(44, rows ? sp_chip_pad * 2 + rows * sp_chip_h + (rows - 1) * sp_chip_gap : 0);
+}
+
+// The channels the favorites row shows: the everyday ones, so the picks after them still fit two rows on a
+// phone in landscape. Instance, Yell, Officer, Raid warning, and General are in the grid.
+static NSArray<NSArray<NSString *> *> *sp_chat_favorite_channels(void) {
+    NSSet *everyday = [NSSet setWithArray:@[@"/s", @"/p", @"/g", @"/raid", @"/w", @"/r", @"/2"]];
+    NSMutableArray *list = [NSMutableArray array];
+    for (NSArray<NSString *> *c in sp_chat_channels()) if ([everyday containsObject:c[0]]) [list addObject:c];
+    return list;
+}
+// What the favorites row shows, past the channels: the player's own picks, short and quick to reach.
+static NSArray<NSString *> *sp_chat_favorites(void) {
+    return @[@"/sit", @"/sleep", @"ty", @"gg", @"lol", @"gei", @"peace", @"<3"];
+}
+// Chat opens on every preset (the grid) rather than the letters (Settings > Controls > Chat).
+static NSString *const sp_chat_opens_quick_key = @"sp_chat_opens_quick";
+
+// The bar over the keyboard, as tall as chat's rows need: UIKit sizes an input accessory view with a flexible
+// height from its intrinsic size, and moves the keyboard (and its frame notification) when that changes.
+@interface SPKeyboardBar : UIView
+@property (nonatomic) CGFloat height;
+@end
+@implementation SPKeyboardBar
+- (CGSize)intrinsicContentSize { return CGSizeMake(UIViewNoIntrinsicMetric, self.height); }
+- (void)setHeight:(CGFloat)height {
+    if (height == _height) return;
+    _height = height;
+    [self invalidateIntrinsicContentSize];
+}
+@end
+
+// The grid of every preset, in place of the letters: an input view that sizes itself to its rows.
+@interface SPChatGrid : UIInputView
+@property (nonatomic) CGFloat height;
+@property (nonatomic, copy) void (^flow)(SPChatGrid *grid);
+@end
+@implementation SPChatGrid
+- (CGSize)intrinsicContentSize { return CGSizeMake(UIViewNoIntrinsicMetric, self.height + self.safeAreaInsets.bottom); }
+- (void)setHeight:(CGFloat)height {
+    if (height == _height) return;
+    _height = height;
+    [self invalidateIntrinsicContentSize];
+}
+- (void)safeAreaInsetsDidChange { [super safeAreaInsetsDidChange]; [self invalidateIntrinsicContentSize]; }
+- (void)layoutSubviews { [super layoutSubviews]; if (self.flow) self.flow(self); }
+@end
+
+// The chips' own view: it flows them whenever it's laid out, at the width it has then.
+@interface SPChipRows : UIView
+@property (nonatomic, copy) void (^flow)(SPChipRows *rows);
+@end
+@implementation SPChipRows
+- (void)layoutSubviews { [super layoutSubviews]; if (self.flow) self.flow(self); }
+@end
+
 @implementation SPKeyboardView {
     NSMutableString *_text;  // the buffer
     NSRange _sel;
     NSRange _marked;         // location NSNotFound when there's none
     BOOL _syncQueued;        // a sp_sync is coming this run-loop turn
-    UIView *_bar;
-    UIScrollView *_chips;    // chat's quick buttons, in the bar
+    SPKeyboardBar *_bar;
+    SPChipRows *_chips;      // chat's quick buttons, in the bar
+    NSMutableArray<UIButton *> *_chipButtons;
+    UIButton *_more;         // swaps the letters for the grid
+    SPChatGrid *_grid;       // every preset, in place of the letters
+    NSMutableArray<UIButton *> *_gridButtons;
+    UIButton *_abc, *_send;  // the grid's own keys
+    BOOL _gridShown;
     UITextInputStringTokenizer *_tokenizer;
 }
 @synthesize inputDelegate, markedTextStyle;
@@ -329,15 +425,20 @@ static SPKeyboardView *sp_kb_view;
     return _bar;
 }
 
+// The grid in place of the letters while it's shown; nil is the system keyboard.
+- (UIView *)inputView {
+    return _gridShown ? _grid : nil;
+}
+
 // The bar over the keyboard: Paste and Clear at the left, Done, the one way to close it, at the right, and
-// between them, for chat's box, chat's quick buttons in a row that scrolls sideways (spchat.m). Plain
+// between them, for chat's box, chat's quick buttons in rows (sp_chip_flow; the entries are spchat.m's). Plain
 // buttons on a plain view, not a toolbar's: pressing a Liquid Glass bar button (its flex interaction)
 // switches UIKit's touch delivery to the frame-paced update cycle (UpdateCycle's driver, the scheduler's
 // "waiting main inputs" step), and under the shared main thread (spuikit.m) that step waits out a backup
 // timer, ~20 s on iOS 27.2.1, before it dispatches anything: the press's lift and every touch after it,
 // app-wide. A plain UIButton's touches take the ordinary path (iPhone 16 Pro: each Done in under 30 ms).
-// One row, the bar's usual height: in landscape on a phone the keyboard already takes over half the
-// screen, and chat's quick buttons wrapped into rows (as the old Chat bar had them) would take the rest.
+// The favorites in two rows at most, with More for the rest: in landscape on a phone the keyboard already takes
+// over half the screen, and every preset at once would take most of what's left, the chat box included.
 static UIButton *sp_kb_bar_button(NSString *title, UIColor *tint, UIFont *font, id target, SEL action) {
     UIButtonConfiguration *c = [UIButtonConfiguration plainButtonConfiguration];
     c.title = title;
@@ -355,7 +456,9 @@ static UIButton *sp_kb_bar_button(NSString *title, UIColor *tint, UIFont *font, 
 }
 
 - (void)sp_make_bar {
-    _bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
+    _bar = [[SPKeyboardBar alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
+    _bar.height = 44;
+    _bar.autoresizingMask = UIViewAutoresizingFlexibleHeight;
     _bar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     _bar.backgroundColor = UIColor.secondarySystemBackgroundColor;
     UIFont *bold = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
@@ -366,10 +469,11 @@ static UIButton *sp_kb_bar_button(NSString *title, UIColor *tint, UIFont *font, 
     paste.accessibilityIdentifier = @"sp.kb-paste";
     clear.accessibilityIdentifier = @"sp.kb-clear";
     done.accessibilityIdentifier = @"sp.kb-done";
-    _chips = [[UIScrollView alloc] init];
-    _chips.showsHorizontalScrollIndicator = NO;
-    _chips.alwaysBounceHorizontal = YES;
+    _chips = [[SPChipRows alloc] init];
     _chips.hidden = YES;
+    _chipButtons = [NSMutableArray array];
+    __weak SPKeyboardView *weakSelf = self;
+    _chips.flow = ^(SPChipRows *rows) { [weakSelf sp_flow_chips]; };
     _chips.accessibilityIdentifier = @"sp.chat-quick";
     for (UIView *v in @[paste, clear, _chips, done]) {
         v.translatesAutoresizingMaskIntoConstraints = NO;
@@ -387,40 +491,155 @@ static UIButton *sp_kb_bar_button(NSString *title, UIColor *tint, UIFont *font, 
         [done.trailingAnchor constraintEqualToAnchor:m.trailingAnchor constant:10],
         [_chips.topAnchor constraintEqualToAnchor:_bar.topAnchor],
         [_chips.bottomAnchor constraintEqualToAnchor:_bar.bottomAnchor],
-        [paste.centerYAnchor constraintEqualToAnchor:_bar.centerYAnchor],
-        [clear.centerYAnchor constraintEqualToAnchor:_bar.centerYAnchor],
-        [done.centerYAnchor constraintEqualToAnchor:_bar.centerYAnchor],
+        // On the first row's line, however many rows chat's buttons take.
+        [paste.centerYAnchor constraintEqualToAnchor:_bar.topAnchor constant:22],
+        [clear.centerYAnchor constraintEqualToAnchor:_bar.topAnchor constant:22],
+        [done.centerYAnchor constraintEqualToAnchor:_bar.topAnchor constant:22],
     ]];
 }
 
-// Chat's quick buttons shown, rebuilt each time so a saved entry added in Settings shows; or hidden.
-- (void)sp_show_chat:(BOOL)chat {
-    if (!chat) { _chips.hidden = YES; return; }
-    for (UIView *v in _chips.subviews.copy) [v removeFromSuperview];
+// A quick button: a chip with its action. Channels are titled short in the bar ("Party") and in full in the
+// grid ("/p Party"); the identifier carries the entry itself, which the action sends whatever the title.
+- (UIButton *)sp_chip:(NSString *)title identifier:(NSString *)identifier tint:(UIColor *)tint action:(SEL)action
+               height:(CGFloat)height in:(UIView *)parent {
     UIFont *font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    UIButton *chip = sp_kb_bar_button(title, tint, font, self, action);
+    chip.accessibilityIdentifier = identifier;
+    chip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
+    chip.layer.cornerRadius = 8;
+    // A long saved entry is shown cut short (a tap still sends all of it).
+    CGFloat w = MIN(MAX(ceil([title sizeWithAttributes:@{NSFontAttributeName: font}].width) + 22, 44), 240);
+    chip.frame = CGRectMake(0, 0, w, height);
+    [parent addSubview:chip];
+    return chip;
+}
+
+// Chat's quick buttons shown, rebuilt each time so a saved entry added in Settings shows: the favorites over
+// the letters, or the grid in their place if Settings says chat opens on it; or hidden, the bar one row again.
+- (void)sp_show_chat:(BOOL)chat {
+    BOOL grid = chat && [NSUserDefaults.standardUserDefaults boolForKey:sp_chat_opens_quick_key];
+    if (!chat) {
+        _chips.hidden = YES; _bar.height = 44;
+        [self sp_set_grid:NO];
+        return;
+    }
+    for (UIView *v in _chips.subviews.copy) [v removeFromSuperview];
+    [_chipButtons removeAllObjects];
     UIColor *gold = [UIColor colorWithRed:0.78 green:0.73 blue:0.59 alpha:1];
     UIColor *blue = [UIColor colorWithRed:0.55 green:0.78 blue:1 alpha:1];
-    __block CGFloat x = 0;
-    void (^add)(NSString *, NSString *, UIColor *, SEL) = ^(NSString *title, NSString *identifier, UIColor *tint, SEL action) {
-        UIButton *chip = sp_kb_bar_button(title, tint, font, self, action);
-        chip.accessibilityIdentifier = identifier;
-        chip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
-        chip.layer.cornerRadius = 8;
-        // A long saved entry is shown cut short (a tap still sends all of it).
-        CGFloat w = MIN(MAX(ceil([title sizeWithAttributes:@{NSFontAttributeName: font}].width) + 22, 44), 240);
-        chip.frame = CGRectMake(x, 7, w, 30);
-        x += w + 6;
-        [self->_chips addSubview:chip];
-    };
-    for (NSArray<NSString *> *c in sp_chat_channels())
-        add([NSString stringWithFormat:@"%@ %@", c[0], c[1]], [@"sp.chat-channel-" stringByAppendingString:c[0]], blue,
-            @selector(sp_channel:));
-    for (NSString *item in sp_chat_quick_items())
-        add(item, [@"sp.chat-quick-" stringByAppendingString:item], [item hasPrefix:@"/"] ? gold : UIColor.whiteColor,
-            @selector(sp_quick:));
-    _chips.contentSize = CGSizeMake(MAX(x - 6, 0), 44);
-    _chips.contentOffset = CGPointZero;
+    for (NSArray<NSString *> *c in sp_chat_favorite_channels())
+        [_chipButtons addObject:[self sp_chip:c[1] identifier:[@"sp.chat-channel-" stringByAppendingString:c[0]] tint:blue
+                                       action:@selector(sp_channel:) height:sp_chip_h in:_chips]];
+    for (NSString *item in sp_chat_favorites())
+        [_chipButtons addObject:[self sp_chip:item identifier:[@"sp.chat-quick-" stringByAppendingString:item]
+                                         tint:[item hasPrefix:@"/"] ? gold : UIColor.whiteColor action:@selector(sp_quick:)
+                                       height:sp_chip_h in:_chips]];
+    _more = [self sp_chip:@"More" identifier:@"sp.chat-more" tint:UIColor.whiteColor action:@selector(sp_more)
+                   height:sp_chip_h in:_chips];
     _chips.hidden = NO;
+    [_chips setNeedsLayout];
+    [_bar setNeedsLayout];
+    [self sp_build_grid];
+    [self sp_set_grid:grid];
+}
+
+// The favorites placed for the width they have (sp_chip_flow), those that don't fit hidden, and the bar as
+// tall as the rows. Before the bar has a width, it's given two rows. While the grid shows, the bar is its one
+// row (the grid has every preset, favorites included).
+- (void)sp_flow_chips {
+    if (_chips.hidden || _gridShown) {
+        for (UIView *v in _chips.subviews) v.hidden = YES;
+        _bar.height = 44;
+        return;
+    }
+    int n = (int)_chipButtons.count;
+    CGFloat width = _chips.bounds.size.width;
+    if (!n || width <= 0) { _bar.height = sp_chip_bar_height(2); return; }
+    CGFloat *w = malloc(sizeof(CGFloat) * n);
+    SPChipSpot *spots = malloc(sizeof(SPChipSpot) * n), more;
+    for (int i = 0; i < n; i++) w[i] = MIN(_chipButtons[i].frame.size.width, width);
+    int rows = 0, shown = sp_chip_flow(w, n, MIN(_more.frame.size.width, width), width, 2, spots, &more, &rows);
+    for (int i = 0; i < n; i++) {
+        UIButton *chip = _chipButtons[i];
+        chip.hidden = i >= shown;
+        if (i < shown) chip.frame = CGRectMake(spots[i].x, sp_chip_pad + spots[i].row * (sp_chip_h + sp_chip_gap), w[i], sp_chip_h);
+    }
+    _more.hidden = NO;
+    _more.frame = CGRectMake(more.x, sp_chip_pad + more.row * (sp_chip_h + sp_chip_gap), _more.frame.size.width, sp_chip_h);
+    free(w); free(spots);
+    _bar.height = sp_chip_bar_height(rows);
+}
+
+// The grid: every channel in full, the player's saved entries, and the built-ins (spchat.m's list, favorites
+// included), in rows as many as they need, then ABC (back to the letters) and Send (Return) along the bottom.
+static const CGFloat sp_grid_chip_h = 36, sp_grid_keys_h = 44;
+- (void)sp_build_grid {
+    if (!_grid) {
+        _grid = [[SPChatGrid alloc] initWithFrame:CGRectMake(0, 0, 320, 216) inputViewStyle:UIInputViewStyleKeyboard];
+        _grid.allowsSelfSizing = YES;
+        _grid.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        _grid.accessibilityIdentifier = @"sp.chat-grid";
+        _gridButtons = [NSMutableArray array];
+        __weak SPKeyboardView *weakSelf = self;
+        _grid.flow = ^(SPChatGrid *grid) { [weakSelf sp_flow_grid]; };
+    }
+    for (UIView *v in _grid.subviews.copy) [v removeFromSuperview];
+    [_gridButtons removeAllObjects];
+    UIColor *gold = [UIColor colorWithRed:0.78 green:0.73 blue:0.59 alpha:1];
+    UIColor *blue = [UIColor colorWithRed:0.55 green:0.78 blue:1 alpha:1];
+    for (NSArray<NSString *> *c in sp_chat_channels())
+        [_gridButtons addObject:[self sp_chip:[NSString stringWithFormat:@"%@ %@", c[0], c[1]]
+                                   identifier:[@"sp.chat-channel-" stringByAppendingString:c[0]] tint:blue
+                                       action:@selector(sp_channel:) height:sp_grid_chip_h in:_grid]];
+    for (NSString *item in sp_chat_quick_items())
+        [_gridButtons addObject:[self sp_chip:item identifier:[@"sp.chat-quick-" stringByAppendingString:item]
+                                         tint:[item hasPrefix:@"/"] ? gold : UIColor.whiteColor action:@selector(sp_quick:)
+                                       height:sp_grid_chip_h in:_grid]];
+    _abc = [self sp_chip:@"ABC" identifier:@"sp.chat-abc" tint:UIColor.whiteColor action:@selector(sp_abc)
+                  height:sp_grid_chip_h in:_grid];
+    _send = [self sp_chip:@"Send" identifier:@"sp.chat-send" tint:UIColor.whiteColor action:@selector(sp_send)
+                   height:sp_grid_chip_h in:_grid];
+    _abc.frame = CGRectMake(0, 0, 88, sp_grid_chip_h);
+    _send.frame = CGRectMake(0, 0, 88, sp_grid_chip_h);
+    [_grid setNeedsLayout];
+}
+
+- (void)sp_flow_grid {
+    UIEdgeInsets insets = _grid.safeAreaInsets;
+    CGFloat left = MAX(insets.left, 8), right = MAX(insets.right, 8), width = _grid.bounds.size.width - left - right;
+    int n = (int)_gridButtons.count;
+    if (width <= 0) return;
+    CGFloat *w = malloc(sizeof(CGFloat) * MAX(n, 1));
+    SPChipSpot *spots = malloc(sizeof(SPChipSpot) * MAX(n, 1)), none;
+    for (int i = 0; i < n; i++) w[i] = MIN(_gridButtons[i].frame.size.width, width);
+    int rows = 0;
+    sp_chip_flow(w, n, 0, width, INT_MAX, spots, &none, &rows);
+    for (int i = 0; i < n; i++)
+        _gridButtons[i].frame = CGRectMake(left + spots[i].x, sp_chip_pad + spots[i].row * (sp_grid_chip_h + sp_chip_gap), w[i],
+                                           sp_grid_chip_h);
+    free(w); free(spots);
+    CGFloat keys = sp_chip_pad + rows * (sp_grid_chip_h + sp_chip_gap) + 2;
+    _abc.frame = CGRectMake(left, keys + (sp_grid_keys_h - sp_grid_chip_h) / 2, _abc.frame.size.width, sp_grid_chip_h);
+    _send.frame = CGRectMake(left + width - _send.frame.size.width, keys + (sp_grid_keys_h - sp_grid_chip_h) / 2,
+                             _send.frame.size.width, sp_grid_chip_h);
+    _grid.height = keys + sp_grid_keys_h + 4;
+}
+
+// The grid in place of the letters, or the letters back. A first responder's input views change only on
+// reloadInputViews, which swaps them without closing the keyboard.
+- (void)sp_set_grid:(BOOL)grid {
+    if (grid == _gridShown) return;
+    _gridShown = grid;
+    sp_keyboard_say(grid ? @"chat's presets" : @"the letters");
+    [_chips setNeedsLayout];
+    if (self.isFirstResponder) [self reloadInputViews];
+}
+
+- (void)sp_more { [self sp_set_grid:YES]; }
+- (void)sp_abc { [self sp_set_grid:NO]; }
+- (void)sp_send {
+    sp_keyboard_say(@"Send");
+    [self insertText:@"\n"];
 }
 
 // What the game's box holds of what was typed here, taken out: Backspaces for it, after anything still

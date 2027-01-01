@@ -8,6 +8,8 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Added
 
+- A round Bags button for Forever's touch bars, left of Spec: it opens and closes your bags, in
+  combat too, and moves, resizes, and hides like Map (the layout editor's Controls tab).
 - Two touch-bar layouts per character, for dual spec in Forever: each has its own spells, positions,
   and looks, and the one for your spec loads when you switch specs. A round Spec button by the Map
   button switches your spec and its layout together, and can be hidden in the layout editor's
@@ -151,7 +153,11 @@ All notable changes to Slashplayed are documented here. The format is based on
   item count, or anything else they show changes, not ten times a second regardless, and only a
   button you're touching is followed each frame. Cooldown timers count down as before.
 - **Chat** now opens the game's own chat box with the on-screen keyboard, and the quick buttons
-  (channels, /commands, and phrases) sit in a row above the keys, which you can swipe sideways. The
+  sit above the keys: your favorites (the everyday channels, /sit, /sleep, ty, gg, lol, gei, peace,
+  and <3), then **More**, which swaps the letters for every quick button (**ABC** swaps back, and
+  **Send** sends). Settings > Controls > Chat can open chat on the quick buttons instead. Nothing
+  scrolls: an earlier build had them in one row you swiped sideways, which could freeze the game's
+  touches until you left the app and came back. The
   separate chat bar at the top of the screen is gone, and so is the brief keyboard flash and zoom it
   caused when you sent a line. **Paste** and **Clear** are above the keys for any text box.
 - On an iPhone, typing in chat no longer magnifies the game: it slides up so the chat box sits just

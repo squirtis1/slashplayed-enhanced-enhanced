@@ -3,7 +3,7 @@
 ## IconTexture: Interface\Icons\Ability_DualWield
 ## Notes: Movable circular spells, modifier layers, and a bottom utility bar for touchscreens.
 ## Author: Slashplayed contributors
-## Version: 0.7.0
+## Version: 0.8.0
 ## SavedVariablesPerCharacter: SPTouchBarsDB, SPTouchBarsLayouts
 ## SavedVariables: SPTouchBarsAccount
 SPTouchBars.lua
