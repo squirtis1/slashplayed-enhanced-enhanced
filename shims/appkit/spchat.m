@@ -40,7 +40,7 @@ static NSArray<NSString *> *sp_chat_quick_items(void) {
         if (items.count == 50) break;
     }
     [items addObjectsFromArray:@[@"/sit", @"/sleep", @"/dance", @"/wave", @"/bow", @"/cheer", @"/lol", @"/thank", @"/roll", @"/afk", @"/hqt",
-             @"lol", @"gg", @"ty", @"np", @"gl", @"gei", @"brb", @"omw", @"inv", @"inv pls", @"lfg", @"dps", @"tank",
+             @"lol", @"gg", @"ty", @"np", @"gl", @"gei", @"peace", @"<3", @"brb", @"omw", @"inv", @"inv pls", @"lfg", @"dps", @"tank",
              @"heals"]];
     return items.array;
 }

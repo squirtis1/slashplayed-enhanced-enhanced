@@ -66,8 +66,8 @@ settings that apply to all of them:
 
 ### Chat
 
-**Settings > Controls > Chat** saves your own entries for chat's quick buttons, in two rows above the
-on-screen keyboard while you type in chat (**More** shows the rest) (the **Chat** button opens chat with it). They show first,
+**Settings > Controls > Chat** saves your own entries for chat's quick buttons, among every quick button
+(**More** above the on-screen keyboard while you type in chat, or **Chat Opens With: Quick Buttons**) (the **Chat** button opens chat with it). They show first,
 after the channels. One starting with `/` runs as soon as you tap it,
 like `/sit` or `/cast Hearthstone`; anything else is added to the line, so you can point it at a channel
 first. Swipe left to delete one, or touch and hold, then drag, to reorder. Up to 50, each up to a chat

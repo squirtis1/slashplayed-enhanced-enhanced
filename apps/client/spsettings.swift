@@ -67,6 +67,7 @@ private let wheelSizeKey = "sp_wheel_size"
 // The person's own chat quick buttons, over the on-screen keyboard's keys for chat's box (spchat.m reads them each
 // time it comes up): a /command runs on a tap, a phrase joins the line. WoW's chat line holds 255 characters.
 private let chatCustomKey = "sp_chat_custom"
+private let chatOpensQuickKey = "sp_chat_opens_quick"  // spkeyboard.m's sp_chat_opens_quick_key
 private let chatCustomMax = 50, chatEntryMax = 255
 private let lookSpeedKey = "sp_look_speed"
 private let lookSpeedDefault = 2.0
@@ -179,6 +180,7 @@ struct Snapshot {
     var perfOverlay = true
     var highFrameRate = false
     var controlsLocked = false
+    var chatOpensQuick = false
     var games: [Game] = []
     var version = "Unknown"
     // The release this app came from (SPBuildTag, which device-kit.sh writes from SP_BUILD_TAG: the
@@ -245,6 +247,7 @@ final class Settings: ObservableObject {
         s.highFrameRate = UserDefaults.standard.object(forKey: highFrameRateKey) as? Bool
             ?? (UIDevice.current.userInterfaceIdiom != .phone)
         s.controlsLocked = UserDefaults.standard.bool(forKey: controlsLockedKey)
+        s.chatOpensQuick = UserDefaults.standard.bool(forKey: chatOpensQuickKey)
         let opacity = (UserDefaults.standard.object(forKey: controlsOpacityKey) as? NSNumber)?.doubleValue ?? 1
         s.controlsOpacity = opacity.isFinite ? min(controlsOpacityRange.upperBound, max(controlsOpacityRange.lowerBound, opacity)) : 1
         s.games = flavors.map { flavor in
@@ -912,8 +915,20 @@ struct SettingsView: View {
         }
     }
 
-    // Chat: the person's own entries for chat's quick buttons, saved in order (sp_chat_custom).
+    // Chat: what it opens on, and the person's own entries for chat's quick buttons, saved in order
+    // (sp_chat_custom).
     @ViewBuilder private var chat: some View {
+        Section {
+            Picker("Chat Opens With", selection: Binding(get: { settings.now.chatOpensQuick }, set: {
+                UserDefaults.standard.set($0, forKey: chatOpensQuickKey)
+                settings.reload()
+            })) {
+                Text("Keyboard").tag(false)
+                Text("Quick Buttons").tag(true)
+            }
+        } footer: {
+            Text("Keyboard: the letters, with your favorites above them (the everyday channels, /sit, /sleep, ty, gg, lol, gei, peace, and <3) and More for every quick button. Quick Buttons: every quick button in place of the letters, with ABC for the letters and Send.")
+        }
         Section {
             if settings.now.chatCustom.isEmpty { Text("No saved entries yet").foregroundStyle(.secondary) }
             ForEach(settings.now.chatCustom, id: \.self) { item in
@@ -938,7 +953,7 @@ struct SettingsView: View {
         } header: {
             Text("Saved Entries")
         } footer: {
-            Text("Your entries show first in chat’s quick buttons, above the keyboard’s keys, after the channels. One starting with / runs as soon as it’s tapped, like /sit or /cast Hearthstone; anything else is added to the line, so you can point it at a channel first. Swipe left to delete; touch and hold, then drag, to reorder.")
+            Text("Your entries show first among the quick buttons (More, or Quick Buttons above), after the channels. One starting with / runs as soon as it’s tapped, like /sit or /cast Hearthstone; anything else is added to the line, so you can point it at a channel first. Swipe left to delete; touch and hold, then drag, to reorder.")
         }
     }
 
@@ -988,7 +1003,7 @@ struct SettingsView: View {
                 Text("R: hold it while tapping or dragging with a finger or Apple Pencil to right-click. The right button stays held until that touch lifts, even if you release R first.")
                 Text("Ctrl, Shift, Alt, Tab, and Space: hold to press the key, as on a keyboard, while using a finger, Apple Pencil, R, or another button. Tab does whatever Tab is bound to.")
                 Text("ESC presses Esc: it closes windows and clears your target first, then opens the game menu. Layout opens the touch-bar layout editor (/sptouch, Forever only).")
-                Text("Chat opens the game’s chat box with the on-screen keyboard. The bar above the keys has Paste and Clear for any text box, and for chat a row of quick buttons: a channel (/p, /g, and more) goes at the front of the line, a command like /sit runs at once, and a phrase like gg is added to the line.")
+                Text("Chat opens the game’s chat box with the on-screen keyboard. The bar above the keys has Paste and Clear for any text box, and for chat your favorite quick buttons, with More for all of them: a channel (/p, /g, and more) goes at the front of the line, a command like /sit runs at once, and a phrase like gg is added to the line. Controls > Chat chooses whether chat opens on the letters or the quick buttons.")
                 Text("Scroll Wheel: drag a finger up on it to scroll up, down to scroll down, like a mouse wheel. Scrolls go where you last tapped: the camera zooms when that was the world, and a map addon's map zooms when it was the map. Camera zoom is also a slider under the minimap, from the touch-bar layout editor (Forever).")
             }
         }

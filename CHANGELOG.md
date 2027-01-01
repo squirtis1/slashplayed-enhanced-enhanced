@@ -151,9 +151,11 @@ All notable changes to Slashplayed are documented here. The format is based on
   item count, or anything else they show changes, not ten times a second regardless, and only a
   button you're touching is followed each frame. Cooldown timers count down as before.
 - **Chat** now opens the game's own chat box with the on-screen keyboard, and the quick buttons
-  (channels, /commands, and phrases) sit in two rows above the keys, with **More** at the end to
-  show all of them, and nothing to scroll. (An earlier build had them in one row you swiped sideways,
-  which could freeze the game's touches until you left the app and came back.) The
+  sit above the keys: your favorites (the everyday channels, /sit, /sleep, ty, gg, lol, gei, peace,
+  and <3), then **More**, which swaps the letters for every quick button (**ABC** swaps back, and
+  **Send** sends). Settings > Controls > Chat can open chat on the quick buttons instead. Nothing
+  scrolls: an earlier build had them in one row you swiped sideways, which could freeze the game's
+  touches until you left the app and came back. The
   separate chat bar at the top of the screen is gone, and so is the brief keyboard flash and zoom it
   caused when you sent a line. **Paste** and **Clear** are above the keys for any text box.
 - On an iPhone, typing in chat no longer magnifies the game: it slides up so the chat box sits just
