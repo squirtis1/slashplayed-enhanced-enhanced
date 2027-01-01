@@ -695,8 +695,8 @@ goes back when the keyboard closes; taps land on what you see. Chat's box isn't 
 slides up so it sits just above the keyboard. The keyboard's microphone key dictates.
 
 The bar above the keys has **Paste**, which pastes the clipboard into the box, and **Clear**, which empties
-it (handy for a long import code). For chat's box it also has a row of quick buttons, which you can swipe
-sideways: a channel (**/p Party**, **/g Guild**, and more) puts that channel at the front of your line, a
+it (handy for a long import code). For chat's box it also has quick buttons, in two rows
+with **More** at the end, which shows all of them (**Less**, or any pick, goes back to two rows): a channel (**/p Party**, **/g Guild**, and more) puts that channel at the front of your line, a
 command like **/sit** runs at once, and a phrase like **gg** is added to the line. The **Chat** button
 opens chat with this keyboard.
 
